@@ -32,6 +32,7 @@ import type {
   SessionInfo,
   SessionMessageEntry,
 } from "./types";
+import { createForkChatReadOnlyPolicyExtension, filterForkChatActiveTools } from "./fork-chat-read-only";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
 import {
   createSubagentExtension,
@@ -2649,9 +2650,12 @@ export async function startRpcSession(
           ? {
               ...(forkExtensions ? {} : { noExtensions: true }),
               ...(forkMcpOnly ? { additionalExtensionPaths: [...SUBAGENT_MCP_EXTENSION_PATHS] } : {}),
+              // Read-only whichever switches are on: this policy also covers what
+              // `createReadOnlyMcpPolicyExtension()` covers, and the extension tools
+              // beside it (lib/fork-chat-read-only.ts).
               extensionFactories: [
                 ...(builtins?.extensions ?? forkMcpFactories?.extensions ?? []),
-                ...(forkMcp ? [createReadOnlyMcpPolicyExtension()] : []),
+                createForkChatReadOnlyPolicyExtension(),
               ],
             }
         : {
@@ -2773,8 +2777,11 @@ export async function startRpcSession(
     // Pi Web just like in the `pi` CLI.
     if (!subagentResources && !chatOnly) {
       const initialToolNames = inner.getActiveToolNames();
+      const activeToolNames = resolveActiveToolNames(inner, selectedToolNames ?? initialToolNames, initialToolNames);
+      // A fork stays read-only whatever it loaded: pi activates an extension's tools
+      // on registration, so the carried set is narrowed again here.
       inner.setActiveToolsByName(
-        resolveActiveToolNames(inner, selectedToolNames ?? initialToolNames, initialToolNames),
+        forkChat ? filterForkChatActiveTools(inner, activeToolNames) : activeToolNames,
       );
     }
 

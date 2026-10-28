@@ -52,7 +52,7 @@ app/api/
   agent/new/route.ts               POST { cwd, type: prompt|ensure_session (start only), message?, toolNames?, provider?, modelId?, thinkingLevel? }
   agent/[id]/route.ts              GET state (?systemPrompt=0: without the prompt) | POST any command
   agent/[id]/events/route.ts       GET SSE stream
-  agent/[id]/fork-chat/route.ts    POST { message, images?, models (≤3), thinkingLevel?, fresh? } the question to forks of the conversation, one per model, each a copy of the branch (or a fresh session), read-only tools; extensions / MCP only as Settings allows
+  agent/[id]/fork-chat/route.ts    POST { message, images?, models (≤3), thinkingLevel?, fresh? } the question to forks of the conversation, one per model, each a copy of the branch (or a fresh session), always read-only; extensions / MCP only as Settings allows
   agent/[id]/lease/route.ts        POST ?holder=<page id> keep the session that page has selected alive (with or without its stream); reply: running, awaitingInput, subagentsActive
   agent/running/route.ts           GET running + awaiting-input session ids, sidebar pins/archive revision
   auth/api-key/[provider]/route.ts POST/DELETE stored provider API key
@@ -128,6 +128,7 @@ lib/
   pi-types.ts               local structural types for pi SDK objects
   pi-sdk-internals.ts       loader for SDK modules the package does not export (MCP connection, config, OAuth)
   fork-chat-preference.ts   the extensions / MCP choice for forks in pi-web-fork-chat.json (default: neither); never read from a request
+  fork-chat-read-only.ts    a fork is read-only whatever it loads: the loadout narrowed to read/grep/find/ls, memory and readOnlyHint tools, plus the tool_call policy that blocks the rest
   fork-chat.ts              client-safe fork chat: the cap, each session's run in localStorage, the start request, a fork's last reply, the pickup prompt
   tool-presets.ts           PRESET_NONE/READ_ONLY/DEFAULT/FULL + getPresetFromTools()
   tool-preset-preference.ts browser-persisted default preset for fresh sessions
