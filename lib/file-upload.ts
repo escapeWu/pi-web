@@ -1,16 +1,35 @@
 import fs from "fs";
 import path from "path";
+import { readUploadMaxFileMb } from "./upload-preference";
+import {
+  parseUploadMaxFileMb,
+  UPLOAD_MAX_FILE_MB_DEFAULT,
+  type UploadLimit,
+} from "./upload-limit";
 
 export const UPLOAD_CONFLICT_STRATEGIES = ["error", "overwrite", "skip"] as const;
 export type UploadConflictStrategy = typeof UPLOAD_CONFLICT_STRATEGIES[number];
 
 const UPLOAD_CONFLICT_STRATEGY_SET = new Set<string>(UPLOAD_CONFLICT_STRATEGIES);
 
-/** Single-file limit in MiB; the upload route also caps each batch at 100 MiB. */
-export function getMaxUploadFileBytes(): number {
-  const value = process.env.PI_WEB_UPLOAD_MAX_FILE_MB?.trim();
-  const mb = value && /^\d+$/.test(value) ? Number(value) : NaN;
-  return (Number.isSafeInteger(mb) && mb >= 1 && mb <= 100 ? mb : 50) * 1024 * 1024;
+/**
+ * The per-file limit this instance enforces, and where it came from: Settings ›
+ * General's saved limit first, then `PI_WEB_UPLOAD_MAX_FILE_MB`, then 50 MiB.
+ * The upload route also caps each batch at 100 MiB.
+ */
+export function getUploadLimit(preferencePath?: string): UploadLimit {
+  const configured = readUploadMaxFileMb(preferencePath);
+  if (configured !== null) return { maxFileMb: configured, source: "setting" };
+
+  const fromEnvironment = parseUploadMaxFileMb(process.env.PI_WEB_UPLOAD_MAX_FILE_MB);
+  if (fromEnvironment !== null) return { maxFileMb: fromEnvironment, source: "environment" };
+
+  return { maxFileMb: UPLOAD_MAX_FILE_MB_DEFAULT, source: "default" };
+}
+
+/** Single-file limit in bytes; the upload route also caps each batch at 100 MiB. */
+export function getMaxUploadFileBytes(preferencePath?: string): number {
+  return getUploadLimit(preferencePath).maxFileMb * 1024 * 1024;
 }
 
 export interface UploadTargetInspection {

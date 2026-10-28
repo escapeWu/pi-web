@@ -1,6 +1,7 @@
 import type { McpExposure, ResourceDiagnostic } from "@earendil-works/pi-coding-agent";
 import type { McpImportNote } from "./mcp-import-core";
 import type { SubagentProfile } from "./subagents";
+import type { UploadLimitSource } from "./upload-limit";
 
 export interface SubagentProfilesResponse {
   profiles: SubagentProfile[];
@@ -47,6 +48,15 @@ export interface ToolSettingsResponse {
   codemodeMode: CodemodeModeSetting;
   /** The global `codemode.inlineBudget`. */
   codemodeInlineBudget: CodemodeInlineBudgetSetting;
+}
+
+/** Settings › General's upload limit, and whether this instance, the environment or the default sets it. */
+export interface UploadSettingsResponse {
+  maxFileMb: number;
+  source: UploadLimitSource;
+  /** The bounds the slider offers, in MiB. */
+  min: number;
+  max: number;
 }
 
 export interface SkillSearchResult {

@@ -17,7 +17,8 @@ import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement";
 import { APP_ICON_IDS, APP_ICON_LABELS, appIconFiles, type AppIconId } from "@/lib/app-icon";
 import { sendAgentCommand } from "@/lib/agent-client";
-import type { ProjectTrustStatus, ToolSettingsResponse } from "@/lib/api-types";
+import type { ProjectTrustStatus, ToolSettingsResponse, UploadSettingsResponse } from "@/lib/api-types";
+import { UPLOAD_MAX_FILE_MB_DEFAULT, UPLOAD_MAX_FILE_MB_MAX, UPLOAD_MAX_FILE_MB_MIN, type UploadLimitSource } from "@/lib/upload-limit";
 import {
   setLastSettingsSection,
   settingsSectionRequiresProject,
@@ -91,6 +92,11 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const [appIcon, setAppIcon] = useState<AppIconId | null>(null);
   const [appIconSaving, setAppIconSaving] = useState(false);
   const [appIconError, setAppIconError] = useState<string | null>(null);
+  const [uploadLimit, setUploadLimit] = useState<{ maxFileMb: number; source: UploadLimitSource } | null>(null);
+  const [uploadLimitSaving, setUploadLimitSaving] = useState(false);
+  const [uploadLimitError, setUploadLimitError] = useState<string | null>(null);
+  // The slider is committed when the drag, key or focus ends, not on every step.
+  const savedUploadLimitRef = useRef<number | null>(null);
   const [pushRegistering, setPushRegistering] = useState(false);
   const [pushStatus, setPushStatus] = useState<{ kind: "ok" | "error"; message: string } | null>(null);
   const [webAuthEnabled, setWebAuthEnabled] = useState(false);
@@ -107,6 +113,48 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/upload-settings")
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: UploadSettingsResponse | null) => {
+        if (cancelled || !data || typeof data.maxFileMb !== "number") return;
+        savedUploadLimitRef.current = data.maxFileMb;
+        setUploadLimit({ maxFileMb: data.maxFileMb, source: data.source });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // The limit belongs to this pi-web instance: the upload route enforces it for
+  // every client, so it saves on the server. `null` hands it back to the
+  // environment (`PI_WEB_UPLOAD_MAX_FILE_MB`) and the default.
+  const saveUploadLimit = async (maxFileMb: number | null) => {
+    setUploadLimitSaving(true);
+    setUploadLimitError(null);
+    try {
+      const response = await fetch("/api/upload-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ maxFileMb }),
+      });
+      const data = await response.json() as UploadSettingsResponse & { error?: string };
+      if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+      savedUploadLimitRef.current = data.maxFileMb;
+      setUploadLimit({ maxFileMb: data.maxFileMb, source: data.source });
+    } catch (cause) {
+      setUploadLimitError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setUploadLimitSaving(false);
+    }
+  };
+
+  const commitUploadLimit = () => {
+    if (uploadLimit === null || uploadLimitSaving) return;
+    if (uploadLimit.maxFileMb === savedUploadLimitRef.current) return;
+    void saveUploadLimit(uploadLimit.maxFileMb);
+  };
 
   // The icon belongs to this pi-web instance (the manifest is served by it), so
   // it saves on the server. The tab's own favicon follows at once; an installed
@@ -490,6 +538,56 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           </div>
         </div>
         <p id="settings-files-placement-description" className="settings-general-description">{t("settings.filesPlacementDescription")}</p>
+      </section>
+
+      <section className="settings-general-section">
+        <h3 className="settings-general-heading">{t("settings.uploads")}</h3>
+        <div className="settings-chat-options">
+          <div className="settings-chat-option settings-chat-range-option">
+            <div className="settings-chat-range-header">
+              <label htmlFor="settings-upload-max-file-size">{t("settings.uploadMaxFileSize")}</label>
+              <output htmlFor="settings-upload-max-file-size">
+                {`${uploadLimit?.maxFileMb ?? UPLOAD_MAX_FILE_MB_DEFAULT} MiB`}
+              </output>
+              <ConfigButton
+                variant="ghost"
+                size="small"
+                className="settings-chat-reset"
+                title={t("settings.resetUploadMaxFileSize")}
+                aria-label={t("settings.resetUploadMaxFileSize")}
+                disabled={uploadLimit === null || uploadLimitSaving || uploadLimit.source !== "setting"}
+                onClick={() => void saveUploadLimit(null)}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
+                </svg>
+              </ConfigButton>
+            </div>
+            <input
+              id="settings-upload-max-file-size"
+              type="range"
+              min={UPLOAD_MAX_FILE_MB_MIN}
+              max={UPLOAD_MAX_FILE_MB_MAX}
+              step={1}
+              value={uploadLimit?.maxFileMb ?? UPLOAD_MAX_FILE_MB_DEFAULT}
+              disabled={uploadLimit === null || uploadLimitSaving}
+              aria-describedby="settings-upload-description"
+              onChange={(event) => {
+                const maxFileMb = Number(event.target.value);
+                setUploadLimit((current) => ({ maxFileMb, source: current?.source ?? "setting" }));
+              }}
+              onPointerUp={commitUploadLimit}
+              onKeyUp={commitUploadLimit}
+              onBlur={commitUploadLimit}
+            />
+          </div>
+        </div>
+        <p id="settings-upload-description" className="settings-general-description">
+          {t("settings.uploadMaxFileSizeDescription")}
+          {uploadLimit?.source === "environment"
+            && ` ${t("settings.uploadMaxFileSizeFromEnvironment", { mb: uploadLimit.maxFileMb })}`}
+        </p>
+        {uploadLimitError && <p role="alert" className="settings-general-error">{uploadLimitError}</p>}
       </section>
 
       {shellSettings?.isWindows && (

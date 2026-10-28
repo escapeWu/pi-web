@@ -99,6 +99,27 @@ test("enforces a configured limit and reports it in the error", async (t) => {
   assert.equal(fs.existsSync(path.join(directory, "above-limit.zip")), false);
 });
 
+test("enforces this instance's saved limit from Settings", async (t) => {
+  const previous = process.env.PI_WEB_UPLOAD_MAX_FILE_MB;
+  delete process.env.PI_WEB_UPLOAD_MAX_FILE_MB;
+  const { writeUploadMaxFileMb } = await jiti.import("../../../lib/upload-preference.ts");
+  const preferencePath = path.join(process.env.PI_CODING_AGENT_DIR, "pi-web-uploads.json");
+  writeUploadMaxFileMb(2, preferencePath);
+  t.after(() => {
+    fs.rmSync(preferencePath, { force: true });
+    if (previous === undefined) delete process.env.PI_WEB_UPLOAD_MAX_FILE_MB;
+    else process.env.PI_WEB_UPLOAD_MAX_FILE_MB = previous;
+  });
+  const { directory } = fixture();
+  // The saved limit wins over the environment (unset here) and the 50 MiB default.
+  process.env.PI_WEB_UPLOAD_MAX_FILE_MB = "100";
+  const rejected = await upload(directory, "skip", [new File([Buffer.alloc(2 * 1024 * 1024 + 1)], "above.zip")]);
+  assert.equal(rejected.status, 413);
+  assert.deepEqual(await rejected.json(), { error: "Each upload must be 2MB or smaller" });
+  const accepted = await upload(directory, "skip", [new File([Buffer.alloc(2 * 1024 * 1024)], "at-limit.zip")]);
+  assert.equal(accepted.status, 200);
+});
+
 for (const partial of [false, true]) {
   test(`failed overwrite preserves original and cleans staging (partial write: ${partial})`, async (t) => {
     const { directory, destination } = fixture();

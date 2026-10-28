@@ -77,6 +77,7 @@ app/api/
   mcp/sign-in/[flowId]/route.ts    GET flow state (polled) | POST { redirectUrl } | DELETE cancel
   project-trust/route.ts           GET trust status + project .pi/mcp.json servers (files only) | POST trust, rebuild the cwd's wrappers
   tools/settings/route.ts          GET/PUT defaultTools switches: PowerShell (Windows), Code mode automatic/always; codemode.mode, codemode.inlineBudget
+  upload-settings/route.ts         GET/PUT the per-file upload limit (1–100 MiB) this instance enforces; null hands it back to the environment
   cache-miss-notices/route.ts      GET/PUT pi's global showCacheMissNotices (Settings › General)
   models/route.ts                  GET ?cwd= { models, modelList, defaultModel, … }
   models/enabled/route.ts          GET/PUT enabledModels switches
@@ -187,6 +188,8 @@ lib/
   mcp-sign-in.ts            Settings › MCP OAuth sign-in flows (as pi mcp login), polled by id
   mcp-sign-out.ts           OAuth store keys (name + URL); guard barring token writes by runs started before a sign-out
   mcp-secrets.ts            pure secret classification and masking for MCP config values
+  upload-limit.ts           client-safe: the 1–100 MiB upload bounds, the 50 MiB default and parsing shared by the route and Settings
+  upload-preference.ts      the upload limit chosen in Settings, in pi-web-uploads.json; no file means the environment decides
   mcp-add.ts                POST /api/mcp add's checks before it writes
   mcp-import.ts             pure paste importer (+ mcp-import-core/json/cli/links.ts)
   mcp-server-display.ts     client-safe display helpers for McpServerInfo (hidden-character escapes, labels)
