@@ -21,21 +21,21 @@ import { dropMentionText, splitDroppedItems, uploadFiles, type DroppedItem } fro
 import { MessageView } from "./MessageView";
 import { MarkdownBody } from "./MarkdownBody";
 import { ChatInput, type AttachedImage, type ChatInputHandle } from "./ChatInput";
-import { CompanionBar } from "./CompanionBar";
+import { ForkChatBar } from "./ForkChatBar";
 import {
-  clearCompanionRun,
-  companionSynthesisPrompt,
-  fetchCompanionAnswer,
-  MAX_COMPANION_MODELS,
-  readCompanionRun,
-  saveCompanionRun,
-  sameCompanionModel,
-  startCompanions,
-  subscribeCompanionRuns,
-  type CompanionModel,
-  type CompanionRun,
-  type CompanionStartResult,
-} from "@/lib/companions";
+  clearForkChatRun,
+  fetchForkChatAnswer,
+  forkChatPickupPrompt,
+  MAX_FORK_CHAT_MODELS,
+  readForkChatRun,
+  removeForkChats,
+  saveForkChatRun,
+  startForkChats,
+  subscribeForkChatRuns,
+  type ForkChatModel,
+  type ForkChatRun,
+  type ForkChatStartResult,
+} from "@/lib/fork-chat";
 import { captureSelectionAnchor, QuoteActions, SelectionPopover } from "./SelectionQuote";
 import { ChatMinimap, useMessageRefs } from "./ChatMinimap";
 import { ExtensionStatusBar } from "./ExtensionStatusBar";
@@ -343,94 +343,102 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const getStreamingMessage = useCallback(() => streamingStore.getState().streamingMessage, [streamingStore]);
   const sessionBusy = agentRunning || bashRunning;
 
-  // Companion answers (lib/companions.ts): the models ticked in the model menu
-  // get the next question in sessions of their own; the bar above the composer
-  // then asks this session's model to compare and decide.
-  const [companionModels, setCompanionModels] = useState<CompanionModel[]>([]);
-  const [companionRun, setCompanionRun] = useState<CompanionRun | null>(null);
-  const [companionSynthesizing, setCompanionSynthesizing] = useState(false);
-  const companionSessionId = session?.id ?? null;
+  // Fork chat (lib/fork-chat.ts): the models ticked in the model menu get the
+  // next question in forks of this conversation, sessions of their own; this
+  // session may sit the question out. The bar above the composer picks up the
+  // replies the user chooses and hands them to this session to compare and decide.
+  const [forkModels, setForkChatModels] = useState<ForkChatModel[]>([]);
+  const [forkMainAnswers, setForkChatMainAnswers] = useState(true);
+  const [forkRun, setForkChatRun] = useState<ForkChatRun | null>(null);
+  const [forkPicking, setForkChatPicking] = useState(false);
+  const forkSessionId = session?.id ?? null;
   useEffect(() => {
-    const read = () => setCompanionRun(readCompanionRun(companionSessionId ?? sessionIdRef.current));
+    const read = () => setForkChatRun(readForkChatRun(forkSessionId ?? sessionIdRef.current));
     read();
-    return subscribeCompanionRuns(read);
-  }, [companionSessionId, sessionIdRef]);
+    return subscribeForkChatRuns(read);
+  }, [forkSessionId, sessionIdRef]);
 
-  const companionLabel = useCallback((model: CompanionModel) => (
+  const forkLabel = useCallback((model: ForkChatModel) => (
     modelList.find((item) => item.provider === model.provider && item.id === model.modelId)?.name ?? model.modelId
   ), [modelList]);
 
-  const handleSendWithCompanions = useCallback(async (message: string, images?: AttachedImage[]) => {
-    const models = companionModels
-      .filter((model) => !sameCompanionModel(model, displayModelValue))
-      .slice(0, MAX_COMPANION_MODELS);
+  const handleSendWithForkChat = useCallback(async (message: string, images?: AttachedImage[]) => {
+    const models = forkModels.slice(0, MAX_FORK_CHAT_MODELS);
     const trimmed = message.trim();
     if (models.length === 0 || trimmed.startsWith("/") || trimmed.startsWith("!") || editEntryId || sessionBusy) {
       await handleSend(message, images);
       return;
     }
-    setCompanionModels([]);
+    const existingId = !isNew ? session?.id : undefined;
+    // A new session has nothing to fork from before its prompt: it takes the question.
+    const mainAnswers = forkMainAnswers || !existingId;
+    setForkChatModels([]);
+    setForkChatMainAnswers(true);
     const body = {
       message,
       ...(images?.length ? { images: images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType })) } : {}),
-      models: models.map((model) => ({ ...model, label: companionLabel(model) })),
+      models: models.map((model) => ({ ...model, label: forkLabel(model) })),
       ...(thinkingLevel && thinkingLevel !== "auto" ? { thinkingLevel } : {}),
     };
     const failed = (error: unknown) => addNotice({
       type: "error",
-      message: t("chat.companions.failed", { message: error instanceof Error ? error.message : String(error) }),
+      message: t("chat.forkChat.failed", { message: error instanceof Error ? error.message : String(error) }),
     });
-    const record = (mainSessionId: string, companions: CompanionStartResult[]) => {
-      saveCompanionRun({ mainSessionId, startedAt: Date.now(), companions });
-      for (const companion of companions) {
-        if (companion.error) failed(`${companion.label}: ${companion.error}`);
+    const record = (mainSessionId: string, forks: ForkChatStartResult[]) => {
+      saveForkChatRun({ mainSessionId, startedAt: Date.now(), question: message, mainAnswers, forks });
+      for (const fork of forks) {
+        if (fork.error) failed(`${fork.label}: ${fork.error}`);
         // On phones the panel would cover the chat: the bar's chips open them.
-        else if (companion.sessionId && !isMobile) onOpenSubagent?.(companion.sessionId, companion.label);
+        else if (fork.sessionId && !isMobile) onOpenSubagent?.(fork.sessionId, fork.label);
       }
     };
-    const existingId = !isNew ? session?.id : undefined;
     if (existingId) {
       // Copies of the branch are made before the prompt adds the question to it.
-      const companions = await startCompanions(existingId, body).catch((error) => {
+      const forks = await startForkChats(existingId, body).catch((error) => {
         failed(error);
         return null;
       });
-      await handleSend(message, images);
-      if (companions) record(existingId, companions);
+      if (mainAnswers) await handleSend(message, images);
+      if (forks) record(existingId, forks);
       return;
     }
-    // A new session has no id before its prompt: the companions start empty after it.
+    // A new session has no id before its prompt: the forks start empty after it.
     await handleSend(message, images);
     const sid = sessionIdRef.current;
     if (!sid) return;
-    const companions = await startCompanions(sid, { ...body, fresh: true }).catch((error) => {
+    const forks = await startForkChats(sid, { ...body, fresh: true }).catch((error) => {
       failed(error);
       return null;
     });
-    if (companions) record(sid, companions);
-  }, [companionModels, displayModelValue, editEntryId, sessionBusy, handleSend, companionLabel, thinkingLevel, addNotice, t, isMobile, onOpenSubagent, isNew, session?.id, sessionIdRef]);
+    if (forks) record(sid, forks);
+  }, [forkModels, forkMainAnswers, editEntryId, sessionBusy, handleSend, forkLabel, thinkingLevel, addNotice, t, isMobile, onOpenSubagent, isNew, session?.id, sessionIdRef]);
 
-  const handleCompanionSynthesis = useCallback(async () => {
-    if (!companionRun || sessionBusy || companionSynthesizing) return;
-    setCompanionSynthesizing(true);
+  const handleForkChatPickup = useCallback(async (sessionIds: string[]) => {
+    if (!forkRun || sessionBusy || forkPicking || sessionIds.length === 0) return;
+    setForkChatPicking(true);
     try {
-      const answers = await Promise.all(companionRun.companions.map(async (companion) => {
-        const answer = companion.sessionId
-          ? await fetchCompanionAnswer(companion.sessionId).catch((error) => ({ error: String(error) }))
-          : { error: companion.error ?? "" };
+      const picked = forkRun.forks.filter((fork) => fork.sessionId && sessionIds.includes(fork.sessionId));
+      const answers = await Promise.all(picked.map(async (fork) => {
+        const answer = fork.sessionId
+          ? await fetchForkChatAnswer(fork.sessionId).catch((error) => ({ error: String(error) }))
+          : { error: fork.error ?? "" };
         return {
-          label: companion.label,
+          label: fork.label,
           text: answer && "text" in answer
             ? answer.text
-            : t("chat.companions.noAnswer", { message: answer?.error ?? companion.error ?? "" }),
+            : t("chat.forkChat.noAnswer", { message: answer?.error ?? fork.error ?? "" }),
         };
       }));
-      clearCompanionRun(companionRun.mainSessionId);
-      await handleSend(companionSynthesisPrompt(t("chat.companions.synthesisIntro"), answers));
+      removeForkChats(forkRun, new Set(sessionIds));
+      await handleSend(forkChatPickupPrompt(
+        t(forkRun.mainAnswers ? "chat.forkChat.pickupIntro" : "chat.forkChat.pickupIntroSkipped"),
+        forkRun.mainAnswers ? null : { heading: t("chat.forkChat.pickupQuestion"), text: forkRun.question },
+        answers,
+      ));
     } finally {
-      setCompanionSynthesizing(false);
+      setForkChatPicking(false);
     }
-  }, [companionRun, sessionBusy, companionSynthesizing, handleSend, t]);
+  }, [forkRun, sessionBusy, forkPicking, handleSend, t]);
 
   // While this session's run is under way its chime may come with the phone
   // locked, where a suspended context cannot start again (#1157).
@@ -1063,7 +1071,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     <ChatInput
       ref={chatInputRef}
       ownsQuoteHighlights
-      onSend={handleSendWithCompanions}
+      onSend={handleSendWithForkChat}
       onAbort={handleAbort}
       onSteer={agentRunning ? handleSteer : undefined}
       onFollowUp={agentRunning ? handleFollowUp : undefined}
@@ -1079,8 +1087,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       modelSwitching={modelSwitching}
       defaultModel={defaultModel}
       onSetDefaultModel={handleSetDefaultModel}
-      companionModels={companionModels}
-      onCompanionModelsChange={setCompanionModels}
+      forkModels={forkModels}
+      onForkChatModelsChange={setForkChatModels}
+      forkChatMainAnswers={forkMainAnswers}
+      onForkChatMainAnswersChange={!isNew && session?.id ? setForkChatMainAnswers : undefined}
       onCompact={session || isNew ? handleCompact : undefined}
       onAbortCompaction={handleAbortCompaction}
       isCompacting={isCompacting}
@@ -1595,14 +1605,14 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             </div>
           </div>
         )}
-        {!isEmptyNew && companionRun && (
-          <CompanionBar
-            run={companionRun}
+        {!isEmptyNew && forkRun && (
+          <ForkChatBar
+            run={forkRun}
             mainBusy={sessionBusy}
-            synthesizing={companionSynthesizing}
+            picking={forkPicking}
             onOpen={onOpenSubagent}
-            onSynthesize={handleCompanionSynthesis}
-            onDismiss={() => clearCompanionRun(companionRun.mainSessionId)}
+            onPickup={handleForkChatPickup}
+            onDismiss={() => clearForkChatRun(forkRun.mainSessionId)}
           />
         )}
         {chatInputElement}

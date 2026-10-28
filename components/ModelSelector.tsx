@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { SelectorRow } from "./SelectorRow";
-import { sameCompanionModel, type CompanionModel } from "@/lib/companions";
+import { sameForkChatModel, type ForkChatModel } from "@/lib/fork-chat";
 
 export interface ModelSelectorOption {
   provider: string;
@@ -31,11 +31,15 @@ interface ModelSelectorProps {
   defaultValue?: { provider: string; modelId: string } | null;
   /** Shows a star on every row that saves it as the default. */
   onSetDefault?: (provider: string, modelId: string) => void;
-  /** Checkboxes that tick more models to answer the next message beside this one (lib/companions.ts). */
-  companions?: {
-    selected: CompanionModel[];
+  /** Checkboxes that tick the models forked with the next message, this one included (lib/fork-chat.ts). */
+  forks?: {
+    selected: ForkChatModel[];
     max: number;
-    onChange: (next: CompanionModel[]) => void;
+    onChange: (next: ForkChatModel[]) => void;
+    /** Whether the current session answers the question too; unticked, only the forks do. */
+    mainAnswers: boolean;
+    /** Absent where the current session cannot sit the question out (a new session has nothing to fork from). */
+    onMainAnswersChange?: (next: boolean) => void;
   };
 }
 
@@ -68,7 +72,7 @@ export function ModelSelector({
   placement = "up",
   defaultValue,
   onSetDefault,
-  companions,
+  forks,
 }: ModelSelectorProps) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
@@ -90,7 +94,7 @@ export function ModelSelector({
     else modelsByProvider.push({ provider: option.provider, options: [option] });
   }
 
-  const companionCount = companions?.selected.filter((item) => !sameCompanionModel(item, value)).length ?? 0;
+  const forkCount = forks?.selected.length ?? 0;
   const currentName = selectedLabel ?? (value
     ? options.find((option) => option.modelId === value.modelId && option.provider === value.provider)?.name ?? value.modelId
     : emptyLabel ?? (options.length > 0 ? "Select model" : "No models"));
@@ -252,12 +256,12 @@ export function ModelSelector({
           </svg>
         )}
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentName}</span>
-        {companionCount > 0 && (
+        {forkCount > 0 && (
           <span
-            title={t("chat.companions.selectedTitle", { count: String(companionCount) })}
+            title={t("chat.forkChat.selectedTitle", { count: String(forkCount) })}
             style={{ flexShrink: 0, color: "var(--accent)", fontWeight: 600 }}
           >
-            +{companionCount}
+            +{forkCount}
           </span>
         )}
         {variant === "field" && (
@@ -339,7 +343,7 @@ export function ModelSelector({
             )}
             <div style={{ minHeight: 0, overflowY: "auto" }}>
               {onClear && !filter.trim() && (
-                <SelectorRow active={!value} gutter={Boolean(onSetDefault)} toggleGutter={Boolean(companions)} onSelect={() => {
+                <SelectorRow active={!value} gutter={Boolean(onSetDefault)} toggleGutter={Boolean(forks)} onSelect={() => {
                   setOpen(false);
                   setFilter("");
                   onClear();
@@ -360,24 +364,20 @@ export function ModelSelector({
                   )}
                   {group.options.map((option) => {
                     const active = option.modelId === value?.modelId && option.provider === value?.provider;
-                    const checked = Boolean(companions?.selected.some((item) => sameCompanionModel(item, option)));
+                    const checked = Boolean(forks?.selected.some((item) => sameForkChatModel(item, option)));
                     return (
                       <SelectorRow
                         key={`${option.provider}:${option.modelId}`}
                         active={active}
-                        onSelect={() => {
-                          // The session's own model is no companion of itself.
-                          if (checked) companions?.onChange(companions.selected.filter((item) => !sameCompanionModel(item, option)));
-                          choose(option);
-                        }}
-                        toggleGutter={Boolean(companions)}
-                        toggle={companions && !active ? {
+                        onSelect={() => choose(option)}
+                        toggleGutter={Boolean(forks)}
+                        toggle={forks ? {
                           checked,
-                          disabled: !checked && companions.selected.length >= companions.max,
-                          label: t("chat.companions.toggle"),
-                          onToggle: () => companions.onChange(checked
-                            ? companions.selected.filter((item) => !sameCompanionModel(item, option))
-                            : [...companions.selected, { provider: option.provider, modelId: option.modelId }]),
+                          disabled: !checked && forks.selected.length >= forks.max,
+                          label: t("chat.forkChat.toggle"),
+                          onToggle: () => forks.onChange(checked
+                            ? forks.selected.filter((item) => !sameForkChatModel(item, option))
+                            : [...forks.selected, { provider: option.provider, modelId: option.modelId }]),
                         } : undefined}
                         star={onSetDefault ? {
                           isDefault: option.modelId === defaultValue?.modelId && option.provider === defaultValue?.provider,
@@ -393,9 +393,19 @@ export function ModelSelector({
                 </div>
               ))}
             </div>
-            {companions && (
+            {forks && (
               <div style={{ flexShrink: 0, padding: "6px 12px", borderTop: "1px solid var(--border)", color: "var(--text-dim)", fontSize: 11, whiteSpace: "normal", maxWidth: 320 }}>
-                {t("chat.companions.hint", { max: String(companions.max) })}
+                {t("chat.forkChat.hint", { max: String(forks.max) })}
+                {forks.selected.length > 0 && forks.onMainAnswersChange && (
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, color: "var(--text-muted)", cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={forks.mainAnswers}
+                      onChange={(event) => forks.onMainAnswersChange?.(event.target.checked)}
+                    />
+                    {t("chat.forkChat.mainAnswers")}
+                  </label>
+                )}
               </div>
             )}
           </div>

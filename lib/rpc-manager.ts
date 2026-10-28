@@ -229,10 +229,10 @@ export interface RpcSessionStartOptions {
   allowInitialModelFallback?: boolean;
   thinkingLevel?: ThinkingLevel;
   /**
-   * A companion answer (app/api/agent/[id]/companions): loads no extensions, takes
+   * A fork answer (app/api/agent/[id]/fork-chat): loads no extensions, takes
    * `toolNames` over any selection the file already pins, and sends no completion push.
    */
-  companion?: boolean;
+  forkChat?: boolean;
   /** A new session's header `parentSession` (the session it answers beside). */
   parentSession?: string;
 }
@@ -2511,7 +2511,7 @@ export async function startRpcSession(
       options.parentSession ? { parentSession: options.parentSession } : undefined,
     );
   }
-  const companion = options.companion === true;
+  const forkChat = options.forkChat === true;
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries() as unknown as SessionEntry[];
   const hasPersistedSubagentSnapshot = sessionFile && hasSubagentResourceSnapshot(sessionEntries);
@@ -2521,7 +2521,7 @@ export async function startRpcSession(
   if (hasPersistedSubagentSnapshot && !subagentResources) {
     throw new Error("Invalid subagent resource snapshot");
   }
-  const persistedToolNames = subagentResources || companion
+  const persistedToolNames = subagentResources || forkChat
     ? undefined
     : readSessionToolSelection(sessionEntries);
   const selectedToolNames = subagentResources?.tools ?? persistedToolNames ?? requestedToolNames;
@@ -2561,7 +2561,7 @@ export async function startRpcSession(
       ? subagentLoadsResources
         ? projectTrustReloadOptions(sessionCwd, agentDir)
         : undefined
-      : chatOnly || companion
+      : chatOnly || forkChat
         ? undefined
         : projectTrustReloadOptions(sessionCwd, agentDir);
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
@@ -2573,7 +2573,7 @@ export async function startRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const builtins = subagentResources || chatOnly || companion
+    const builtins = subagentResources || chatOnly || forkChat
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
     const subagentCodemode = subagentResources?.codemode
@@ -2626,7 +2626,7 @@ export async function startRpcSession(
           }
         : chatOnly
           ? { ...CHAT_ONLY_RESOURCE_LOADER_OPTIONS, extensionFactories: [exactSystemPromptExtension] }
-        : companion
+        : forkChat
           ? { noExtensions: true }
         : {
             extensionFactories: [
@@ -2768,7 +2768,7 @@ export async function startRpcSession(
           console.error("[pi-web] failed to send completion push:", error instanceof Error ? error.message : error);
         });
       },
-      suppressCompletionNotifications: Boolean(subagentResources) || companion,
+      suppressCompletionNotifications: Boolean(subagentResources) || forkChat,
       ...(mcpHost ? { mcpHost } : {}),
       ...(chatOnlyExtensionModel ? { chatOnlyExtensionModel } : {}),
     });

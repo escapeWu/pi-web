@@ -1,33 +1,41 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import type { CompanionRun } from "@/lib/companions";
+import type { ForkChatRun } from "@/lib/fork-chat";
 
 const POLL_MS = 2500;
 
 /**
- * The bar above the composer while a question has companion answers
- * (lib/companions.ts): one chip per companion (its run state; a click opens
- * its session in a right-panel tab), then the button that asks this session's
- * model to compare every answer and decide, and a dismiss.
+ * The bar above the composer while a question has forks (lib/fork-chat.ts): one
+ * chip per fork (its run state; a click opens its session in a right-panel
+ * tab) with a checkbox once it has finished, then the button that picks up the
+ * checked replies and hands them to this session to compare and decide, and a
+ * dismiss. A finished fork is checked unless the user unchecks it.
  */
-export function CompanionBar({ run, mainBusy, synthesizing, onOpen, onSynthesize, onDismiss }: {
-  run: CompanionRun;
+export function ForkChatBar({ run, mainBusy, picking, onOpen, onPickup, onDismiss }: {
+  run: ForkChatRun;
   mainBusy: boolean;
-  synthesizing: boolean;
+  picking: boolean;
   onOpen?: (sessionId: string, label: string) => void;
-  onSynthesize: () => void;
+  onPickup: (sessionIds: string[]) => void;
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // Unknown until the first poll answers: shown as running.
   const [runningIds, setRunningIds] = useState<Set<string> | null>(null);
-  const ids = run.companions.flatMap((companion) => companion.sessionId && !companion.error ? [companion.sessionId] : []);
+  const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(new Set());
+  const ids = run.forks.flatMap((fork) => fork.sessionId && !fork.error ? [fork.sessionId] : []);
   const idsKey = ids.join(",");
   const anyRunning = ids.length > 0 && (runningIds === null || ids.some((id) => runningIds.has(id)));
+  const picked = useMemo(
+    () => ids.filter((id) => runningIds !== null && !runningIds.has(id) && !unchecked.has(id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [idsKey, runningIds, unchecked],
+  );
+  const pickDisabled = picked.length === 0 || mainBusy || picking;
 
   useEffect(() => {
     if (!idsKey || !anyRunning) return;
@@ -55,7 +63,7 @@ export function CompanionBar({ run, mainBusy, synthesizing, onOpen, onSynthesize
     <div style={{ paddingLeft: 16, paddingRight: isMobile ? 16 : 52, paddingBottom: 6 }}>
       <div
         role="group"
-        aria-label={t("chat.companions.barLabel")}
+        aria-label={t("chat.forkChat.barLabel")}
         style={{
           maxWidth: "var(--chat-content-max-width, 820px)",
           margin: "0 auto",
@@ -67,20 +75,44 @@ export function CompanionBar({ run, mainBusy, synthesizing, onOpen, onSynthesize
           color: "var(--text-muted)",
         }}
       >
-        <span style={{ color: "var(--text-dim)", fontSize: 11 }}>{t("chat.companions.barLabel")}</span>
-        {run.companions.map((companion, index) => {
-          const running = Boolean(companion.sessionId && !companion.error && (runningIds === null || runningIds.has(companion.sessionId)));
-          const failed = Boolean(companion.error);
+        <span
+          title={run.question.trim() ? run.question.trim().slice(0, 300) : undefined}
+          style={{ color: "var(--text-dim)", fontSize: 11 }}
+        >
+          {t("chat.forkChat.barLabel")}
+        </span>
+        {run.forks.map((fork, index) => {
+          const running = Boolean(fork.sessionId && !fork.error && (runningIds === null || runningIds.has(fork.sessionId)));
+          const failed = Boolean(fork.error);
           const title = failed
-            ? `${companion.label}: ${companion.error}`
-            : running ? t("chat.companions.running", { model: companion.label }) : t("chat.companions.open", { model: companion.label });
+            ? `${fork.label}: ${fork.error}`
+            : running ? t("chat.forkChat.running", { model: fork.label }) : t("chat.forkChat.open", { model: fork.label });
+          const id = fork.sessionId;
+          const selectable = Boolean(id && !failed && !running);
           return (
+            <span
+              key={id ?? `${fork.provider}:${fork.modelId}:${index}`}
+              style={{ display: "inline-flex", alignItems: "center", gap: 4, minWidth: 0 }}
+            >
+              {selectable && id && (
+                <input
+                  type="checkbox"
+                  checked={!unchecked.has(id)}
+                  title={t("chat.forkChat.pick", { model: fork.label })}
+                  aria-label={t("chat.forkChat.pick", { model: fork.label })}
+                  onChange={() => setUnchecked((current) => {
+                    const next = new Set(current);
+                    if (next.has(id)) next.delete(id); else next.add(id);
+                    return next;
+                  })}
+                  style={{ margin: 0, cursor: "pointer", accentColor: "var(--accent)" }}
+                />
+              )}
             <button
-              key={companion.sessionId ?? `${companion.provider}:${companion.modelId}:${index}`}
               type="button"
               title={title}
-              disabled={!companion.sessionId || !onOpen}
-              onClick={() => companion.sessionId && onOpen?.(companion.sessionId, companion.label)}
+              disabled={!fork.sessionId || !onOpen}
+              onClick={() => fork.sessionId && onOpen?.(fork.sessionId, fork.label)}
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -92,7 +124,7 @@ export function CompanionBar({ run, mainBusy, synthesizing, onOpen, onSynthesize
                 borderRadius: 12,
                 background: "var(--bg-panel)",
                 color: failed ? "#dc2626" : "var(--text-muted)",
-                cursor: companion.sessionId && onOpen ? "pointer" : "default",
+                cursor: fork.sessionId && onOpen ? "pointer" : "default",
                 fontSize: 12,
               }}
             >
@@ -109,17 +141,18 @@ export function CompanionBar({ run, mainBusy, synthesizing, onOpen, onSynthesize
                   <polyline points="1.5 5 4 7.5 8.5 2.5" />
                 </svg>
               )}
-              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{companion.label}</span>
+              <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{fork.label}</span>
             </button>
+            </span>
           );
         })}
         {/* The decision and the dismiss wrap together. */}
         <span style={{ display: "inline-flex", alignItems: "center", gap: 2, whiteSpace: "nowrap" }}>
           <button
             type="button"
-            onClick={onSynthesize}
-            disabled={anyRunning || mainBusy || synthesizing}
-            title={anyRunning ? t("chat.companions.waiting") : mainBusy ? t("chat.companions.mainBusy") : undefined}
+            onClick={() => onPickup(picked)}
+            disabled={pickDisabled}
+            title={picked.length === 0 ? (anyRunning ? t("chat.forkChat.waiting") : t("chat.forkChat.nothingPicked")) : mainBusy ? t("chat.forkChat.mainBusy") : undefined}
             style={{
               height: 24,
               padding: "0 10px",
@@ -127,19 +160,19 @@ export function CompanionBar({ run, mainBusy, synthesizing, onOpen, onSynthesize
               borderRadius: 12,
               background: "none",
               color: "var(--accent)",
-              cursor: anyRunning || mainBusy || synthesizing ? "not-allowed" : "pointer",
-              opacity: anyRunning || mainBusy || synthesizing ? 0.5 : 1,
+              cursor: pickDisabled ? "not-allowed" : "pointer",
+              opacity: pickDisabled ? 0.5 : 1,
               fontSize: 12,
               fontWeight: 500,
             }}
           >
-            {t("chat.companions.synthesize", { count: String(run.companions.length + 1) })}
+            {t("chat.forkChat.pickup", { count: String(picked.length) })}
           </button>
           <button
             type="button"
             onClick={onDismiss}
-            title={t("chat.companions.dismiss")}
-            aria-label={t("chat.companions.dismiss")}
+            title={t("chat.forkChat.dismiss")}
+            aria-label={t("chat.forkChat.dismiss")}
             style={{
               display: "grid",
               placeItems: "center",

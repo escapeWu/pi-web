@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { MAX_COMPANION_MODELS, type CompanionStartResult } from "@/lib/companions";
+import { MAX_FORK_CHAT_MODELS, type ForkChatStartResult } from "@/lib/fork-chat";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { forkSessionBranch, readForkSourceTitle, SessionForkError } from "@/lib/session-fork";
@@ -17,28 +17,30 @@ import { PRESET_READ_ONLY } from "@/lib/tool-presets";
 
 export const dynamic = "force-dynamic";
 
-// Companion answers: the same question sent to up to two more models, each in
-// a session of its own beside this one. A session with a saved branch is
-// copied at its leaf (as the sidebar's Fork copies it), before the main
-// session's prompt adds the question; `fresh` (a new session, whose prompt has
-// already gone out) starts empty sessions in its cwd instead. Companions load
-// no extensions (nothing can stop them with a dialog nobody sees), use the
-// read-only tools, and send no completion push.
+// Fork chat: the same question sent to up to three models (the session's own
+// among them), each in a fork of this conversation, a session of its own beside
+// this one. A session with a saved branch is copied at its leaf (as the
+// sidebar's Fork copies it), before the main session's prompt, if it takes the
+// question at all, adds it; `fresh` (a new session, whose prompt has already
+// gone out) starts empty sessions in its cwd instead. Forks load no extensions
+// (nothing can stop them with a dialog nobody sees), use the read-only tools,
+// and send no completion push. Handing their replies back is the client's
+// pickup: one ordinary user message to the main session.
 
 const NO_STORE = { "Cache-Control": "no-store" };
 const THINKING_LEVELS = new Set<string>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 const NAME_BASE_MAX = 40;
 
-interface CompanionModelRequest {
+interface ForkChatModelRequest {
   provider: string;
   modelId: string;
   label: string;
 }
 
-interface CompanionRequest {
+interface ForkChatRequest {
   message: string;
   images?: Array<{ type: "image"; data: string; mimeType: string }>;
-  models: CompanionModelRequest[];
+  models: ForkChatModelRequest[];
   thinkingLevel?: ThinkingLevel;
   fresh: boolean;
 }
@@ -51,7 +53,7 @@ function oneLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function parseRequest(body: unknown): CompanionRequest {
+function parseRequest(body: unknown): ForkChatRequest {
   if (!body || typeof body !== "object") throw new Error("Invalid request body");
   const raw = body as Record<string, unknown>;
   const message = typeof raw.message === "string" ? raw.message : "";
@@ -63,8 +65,8 @@ function parseRequest(body: unknown): CompanionRequest {
       })
     : undefined;
   if (!message.trim() && !images?.length) throw new Error("message is required");
-  if (!Array.isArray(raw.models) || raw.models.length === 0 || raw.models.length > MAX_COMPANION_MODELS) {
-    throw new Error(`models must list 1 to ${MAX_COMPANION_MODELS} models`);
+  if (!Array.isArray(raw.models) || raw.models.length === 0 || raw.models.length > MAX_FORK_CHAT_MODELS) {
+    throw new Error(`models must list 1 to ${MAX_FORK_CHAT_MODELS} models`);
   }
   const models = raw.models.map((value) => {
     const item = value as Record<string, unknown>;
@@ -82,13 +84,13 @@ function parseRequest(body: unknown): CompanionRequest {
   return { message, ...(images?.length ? { images } : {}), models, ...(thinkingLevel ? { thinkingLevel } : {}), fresh: raw.fresh === true };
 }
 
-// POST /api/agent/[id]/companions - body CompanionRequest; answers { companions: CompanionStartResult[] }.
+// POST /api/agent/[id]/fork-chat - body ForkChatRequest; answers { forks: ForkChatStartResult[] }.
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!isApiRequestAllowed(req)) return refusal(403, "Untrusted API request");
   if (!hasJsonContentType(req)) return refusal(415, "Content-Type must be application/json");
   const { id } = await params;
 
-  let request: CompanionRequest;
+  let request: ForkChatRequest;
   try {
     request = parseRequest(await req.json());
   } catch (error) {
@@ -100,7 +102,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const sourcePath = (opened?.isAlive() ? opened.sessionFile : "") || await resolveSessionPath(id);
     if (!sourcePath) return refusal(404, "Session not found");
     if (!request.fresh && opened?.isAlive() && opened.isRunning()) {
-      return refusal(409, "The session is running; companions start with a new question only");
+      return refusal(409, "The session is running; a fork chat starts with a new question only");
     }
 
     let baseTitle = oneLine(request.message) || "(image)";
@@ -118,7 +120,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       try {
         copies = request.models.map(() => forkSessionBranch(sourcePath, liveLeafId, null));
       } catch (error) {
-        // Nothing saved yet: the companions start empty, as the session does.
+        // Nothing saved yet: the forks start empty, as the session does.
         if (!(error instanceof SessionForkError) || (error.code !== "empty" && error.code !== "unsaved")) throw error;
         copies = request.models.map(() => null);
       }
@@ -132,15 +134,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (needsCwd && !cwd) return refusal(404, "Session not found");
 
     const name = (label: string) => `${shortenToCodePoints(baseTitle, NAME_BASE_MAX)} · ${label}`;
-    const companions = await Promise.all(request.models.map(async (model, index): Promise<CompanionStartResult> => {
+    const forks = await Promise.all(request.models.map(async (model, index): Promise<ForkChatStartResult> => {
       const copy = copies[index];
       const base = { provider: model.provider, modelId: model.modelId, label: model.label };
       try {
         const { session, realSessionId } = copy
-          ? await startRpcSession(copy.sessionId, copy.path, undefined, { toolNames: PRESET_READ_ONLY, companion: true })
+          ? await startRpcSession(copy.sessionId, copy.path, undefined, { toolNames: PRESET_READ_ONLY, forkChat: true })
           : await startRpcSession(`__new__${randomUUID()}`, "", cwd, {
               toolNames: PRESET_READ_ONLY,
-              companion: true,
+              forkChat: true,
               parentSession: sourcePath,
               initialModel: { provider: model.provider, modelId: model.modelId },
               ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),
@@ -166,7 +168,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
     }));
     invalidateSessionListCache();
-    return NextResponse.json({ companions }, { headers: NO_STORE });
+    return NextResponse.json({ forks }, { headers: NO_STORE });
   } catch (error) {
     invalidateSessionListCache();
     return refusal(500, error instanceof Error ? error.message : String(error));

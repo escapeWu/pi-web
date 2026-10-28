@@ -50,7 +50,7 @@ export function SelectorRow({
   star?: SelectorRowStar;
   /** Keep room for the star so it never covers the row's text; pass it to every row of a menu that has stars so they line up. */
   gutter?: boolean;
-  /** A checkbox in the left gutter that marks the row without choosing it (the model menu's companions). */
+  /** A checkbox in the left gutter that marks the row without choosing it (the model menu's forks). */
   toggle?: SelectorRowToggle;
   /** Keep room for the checkbox; pass it to every row of a menu that has checkboxes. */
   toggleGutter?: boolean;
