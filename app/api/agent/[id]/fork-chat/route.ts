@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { MAX_FORK_CHAT_MODELS, type ForkChatStartResult } from "@/lib/fork-chat";
+import { readForkChatCapabilities } from "@/lib/fork-chat-preference";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { getRpcSession, startRpcSession } from "@/lib/rpc-manager";
 import { forkSessionBranch, readForkSourceTitle, SessionForkError } from "@/lib/session-fork";
@@ -22,9 +23,10 @@ export const dynamic = "force-dynamic";
 // this one. A session with a saved branch is copied at its leaf (as the
 // sidebar's Fork copies it), before the main session's prompt, if it takes the
 // question at all, adds it; `fresh` (a new session, whose prompt has already
-// gone out) starts empty sessions in its cwd instead. Forks load no extensions
-// (nothing can stop them with a dialog nobody sees), use the read-only tools,
-// and send no completion push. Handing their replies back is the client's
+// gone out) starts empty sessions in its cwd instead. Forks use the read-only
+// tools and send no completion push. They load no extensions and no MCP (nothing
+// can stop them with a dialog nobody sees) unless Settings allows them: that
+// choice is read here, from the instance's file, never from the request. Handing their replies back is the client's
 // pickup: one ordinary user message to the main session.
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -133,16 +135,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       : undefined;
     if (needsCwd && !cwd) return refusal(404, "Session not found");
 
+    const capabilities = readForkChatCapabilities();
     const name = (label: string) => `${shortenToCodePoints(baseTitle, NAME_BASE_MAX)} · ${label}`;
     const forks = await Promise.all(request.models.map(async (model, index): Promise<ForkChatStartResult> => {
       const copy = copies[index];
       const base = { provider: model.provider, modelId: model.modelId, label: model.label };
       try {
         const { session, realSessionId } = copy
-          ? await startRpcSession(copy.sessionId, copy.path, undefined, { toolNames: PRESET_READ_ONLY, forkChat: true })
+          ? await startRpcSession(copy.sessionId, copy.path, undefined, { toolNames: PRESET_READ_ONLY, forkChat: capabilities })
           : await startRpcSession(`__new__${randomUUID()}`, "", cwd, {
               toolNames: PRESET_READ_ONLY,
-              forkChat: true,
+              forkChat: capabilities,
               parentSession: sourcePath,
               initialModel: { provider: model.provider, modelId: model.modelId },
               ...(request.thinkingLevel ? { thinkingLevel: request.thinkingLevel } : {}),

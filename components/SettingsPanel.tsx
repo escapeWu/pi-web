@@ -18,6 +18,7 @@ import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement"
 import { APP_ICON_IDS, APP_ICON_LABELS, appIconFiles, type AppIconId } from "@/lib/app-icon";
 import { sendAgentCommand } from "@/lib/agent-client";
 import type { ProjectTrustStatus, ToolSettingsResponse, UploadSettingsResponse } from "@/lib/api-types";
+import type { ForkChatCapabilities } from "@/lib/fork-chat";
 import { UPLOAD_MAX_FILE_MB_DEFAULT, UPLOAD_MAX_FILE_MB_MAX, UPLOAD_MAX_FILE_MB_MIN, type UploadLimitSource } from "@/lib/upload-limit";
 import {
   setLastSettingsSection,
@@ -89,6 +90,9 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const [cacheMissNotices, setCacheMissNotices] = useState<boolean | null>(null);
   const [cacheMissNoticesSaving, setCacheMissNoticesSaving] = useState(false);
   const [cacheMissNoticesError, setCacheMissNoticesError] = useState<string | null>(null);
+  const [forkCapabilities, setForkCapabilities] = useState<ForkChatCapabilities | null>(null);
+  const [forkCapabilitiesSaving, setForkCapabilitiesSaving] = useState(false);
+  const [forkCapabilitiesError, setForkCapabilitiesError] = useState<string | null>(null);
   const [appIcon, setAppIcon] = useState<AppIconId | null>(null);
   const [appIconSaving, setAppIconSaving] = useState(false);
   const [appIconError, setAppIconError] = useState<string | null>(null);
@@ -109,6 +113,17 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
       .then((response) => response.ok ? response.json() : null)
       .then((data: { id?: AppIconId } | null) => {
         if (!cancelled && data?.id) setAppIcon(data.id);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/fork-chat-settings")
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: ForkChatCapabilities | null) => {
+        if (!cancelled && data) setForkCapabilities({ extensions: data.extensions === true, mcp: data.mcp === true });
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -233,6 +248,27 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   }, []);
 
   // pi's showCacheMissNotices (#1265); the open chat is read again to show or drop them.
+  // Instance-wide: the fork-chat route reads the file at every start, so a change
+  // applies to the next fork, not to forks already running.
+  const toggleForkCapability = async (key: keyof ForkChatCapabilities, enabled: boolean) => {
+    setForkCapabilitiesSaving(true);
+    setForkCapabilitiesError(null);
+    try {
+      const response = await fetch("/api/fork-chat-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [key]: enabled }),
+      });
+      const data = await response.json() as Partial<ForkChatCapabilities> & { error?: string };
+      if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+      setForkCapabilities({ extensions: data.extensions === true, mcp: data.mcp === true });
+    } catch (cause) {
+      setForkCapabilitiesError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setForkCapabilitiesSaving(false);
+    }
+  };
+
   const toggleCacheMissNotices = async (enabled: boolean) => {
     setCacheMissNoticesSaving(true);
     setCacheMissNoticesError(null);
@@ -499,6 +535,34 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
         </div>
         <p id="settings-cache-miss-notices-description" className="settings-general-description">{t("settings.cacheMissNoticesDescription")}</p>
         {cacheMissNoticesError && <p role="alert" className="settings-general-error">{cacheMissNoticesError}</p>}
+      </section>
+
+      <section className="settings-general-section">
+        <h3 className="settings-general-heading">{t("settings.forkChat")}</h3>
+        <div className="settings-chat-options">
+          <div className="settings-chat-option settings-chat-switch-option">
+            <span>{t("settings.forkChatExtensions")}</span>
+            <ConfigSwitch
+              checked={forkCapabilities?.extensions === true}
+              loading={forkCapabilities === null || forkCapabilitiesSaving}
+              label={t("settings.forkChatExtensions")}
+              describedBy="settings-fork-chat-description"
+              onChange={(enabled) => void toggleForkCapability("extensions", enabled)}
+            />
+          </div>
+          <div className="settings-chat-option settings-chat-switch-option">
+            <span>{t("settings.forkChatMcp")}</span>
+            <ConfigSwitch
+              checked={forkCapabilities?.mcp === true}
+              loading={forkCapabilities === null || forkCapabilitiesSaving}
+              label={t("settings.forkChatMcp")}
+              describedBy="settings-fork-chat-description"
+              onChange={(enabled) => void toggleForkCapability("mcp", enabled)}
+            />
+          </div>
+        </div>
+        <p id="settings-fork-chat-description" className="settings-general-description">{t("settings.forkChatDescription")}</p>
+        {forkCapabilitiesError && <p role="alert" className="settings-general-error">{forkCapabilitiesError}</p>}
       </section>
 
       <section className="settings-general-section">

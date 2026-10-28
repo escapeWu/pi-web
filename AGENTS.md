@@ -52,7 +52,7 @@ app/api/
   agent/new/route.ts               POST { cwd, type: prompt|ensure_session (start only), message?, toolNames?, provider?, modelId?, thinkingLevel? }
   agent/[id]/route.ts              GET state (?systemPrompt=0: without the prompt) | POST any command
   agent/[id]/events/route.ts       GET SSE stream
-  agent/[id]/fork-chat/route.ts    POST { message, images?, models (≤3), thinkingLevel?, fresh? } the question to forks of the conversation, one per model, each a copy of the branch (or a fresh session), no extensions, read-only tools
+  agent/[id]/fork-chat/route.ts    POST { message, images?, models (≤3), thinkingLevel?, fresh? } the question to forks of the conversation, one per model, each a copy of the branch (or a fresh session), read-only tools; extensions / MCP only as Settings allows
   agent/[id]/lease/route.ts        POST ?holder=<page id> keep the session that page has selected alive (with or without its stream); reply: running, awaitingInput, subagentsActive
   agent/running/route.ts           GET running + awaiting-input session ids, sidebar pins/archive revision
   auth/api-key/[provider]/route.ts POST/DELETE stored provider API key
@@ -77,6 +77,7 @@ app/api/
   mcp/sign-in/[flowId]/route.ts    GET flow state (polled) | POST { redirectUrl } | DELETE cancel
   project-trust/route.ts           GET trust status + project .pi/mcp.json servers (files only) | POST trust, rebuild the cwd's wrappers
   tools/settings/route.ts          GET/PUT defaultTools switches: PowerShell (Windows), Code mode automatic/always; codemode.mode, codemode.inlineBudget
+  fork-chat-settings/route.ts      GET/PUT { extensions, mcp }: whether a fork chat's sessions load installed extensions / MCP built-ins (Settings › General); the fork-chat route reads it at every start
   upload-settings/route.ts         GET/PUT the per-file upload limit (1–100 MiB) this instance enforces; null hands it back to the environment
   cache-miss-notices/route.ts      GET/PUT pi's global showCacheMissNotices (Settings › General)
   models/route.ts                  GET ?cwd= { models, modelList, defaultModel, … }
@@ -126,6 +127,7 @@ lib/
   types.ts                  shared TypeScript types
   pi-types.ts               local structural types for pi SDK objects
   pi-sdk-internals.ts       loader for SDK modules the package does not export (MCP connection, config, OAuth)
+  fork-chat-preference.ts   the extensions / MCP choice for forks in pi-web-fork-chat.json (default: neither); never read from a request
   fork-chat.ts              client-safe fork chat: the cap, each session's run in localStorage, the start request, a fork's last reply, the pickup prompt
   tool-presets.ts           PRESET_NONE/READ_ONLY/DEFAULT/FULL + getPresetFromTools()
   tool-preset-preference.ts browser-persisted default preset for fresh sessions

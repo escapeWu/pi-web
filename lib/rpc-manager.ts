@@ -45,6 +45,7 @@ import {
   subagentExtensionLoaderOptions,
   subagentToolOptions,
   SUBAGENT_CONTROL_TOOL_NAMES,
+  SUBAGENT_MCP_EXTENSION_PATHS,
 } from "./subagents";
 import { createSubagentController } from "./subagent-runtime";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
@@ -229,10 +230,12 @@ export interface RpcSessionStartOptions {
   allowInitialModelFallback?: boolean;
   thinkingLevel?: ThinkingLevel;
   /**
-   * A fork answer (app/api/agent/[id]/fork-chat): loads no extensions, takes
-   * `toolNames` over any selection the file already pins, and sends no completion push.
+   * A fork of a fork chat (app/api/agent/[id]/fork-chat): takes `toolNames` over any
+   * selection the file already pins and sends no completion push. It loads no extensions
+   * and no built-ins (codemode, tool search, MCP) unless Settings allows them, as
+   * `extensions` and `mcp`.
    */
-  forkChat?: boolean;
+  forkChat?: { extensions?: boolean; mcp?: boolean };
   /** A new session's header `parentSession` (the session it answers beside). */
   parentSession?: string;
 }
@@ -2511,7 +2514,9 @@ export async function startRpcSession(
       options.parentSession ? { parentSession: options.parentSession } : undefined,
     );
   }
-  const forkChat = options.forkChat === true;
+  const forkChat = options.forkChat !== undefined;
+  const forkExtensions = options.forkChat?.extensions === true;
+  const forkMcp = options.forkChat?.mcp === true;
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries() as unknown as SessionEntry[];
   const hasPersistedSubagentSnapshot = sessionFile && hasSubagentResourceSnapshot(sessionEntries);
@@ -2561,7 +2566,7 @@ export async function startRpcSession(
       ? subagentLoadsResources
         ? projectTrustReloadOptions(sessionCwd, agentDir)
         : undefined
-      : chatOnly || forkChat
+      : chatOnly || (forkChat && !forkExtensions && !forkMcp)
         ? undefined
         : projectTrustReloadOptions(sessionCwd, agentDir);
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
@@ -2573,7 +2578,10 @@ export async function startRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const builtins = subagentResources || chatOnly || forkChat
+    // `noExtensions` drops the named built-ins too, so a fork that takes MCP without installed
+    // extensions gets them the way a subagent with `mcp: on` does (below), not as `builtins`.
+    const forkMcpOnly = forkChat && forkMcp && !forkExtensions;
+    const builtins = subagentResources || chatOnly || (forkChat && (!forkMcp || forkMcpOnly))
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
     const subagentCodemode = subagentResources?.codemode
@@ -2590,6 +2598,15 @@ export async function startRpcSession(
           projectTrusted: () => settingsManager.isProjectTrusted(),
           codemode: subagentResources.codemode === true,
         })
+      : undefined;
+    const forkMcpFactories = forkMcpOnly
+      ? await (async () => {
+          const projectTrusted = () => settingsManager.isProjectTrusted();
+          // Code mode needs its sandbox; without it MCP still connects, its codemode servers deferred.
+          const codemode = await createSubagentCodemodeExtension({ agentDir, cwd: sessionCwd, projectTrusted }).catch(() => undefined);
+          const mcp = await createSubagentMcpExtensions({ agentDir, cwd: sessionCwd, projectTrusted, codemode: codemode !== undefined });
+          return { extensions: [...(codemode ? [codemode] : []), ...mcp.extensions], mcpHost: mcp.mcpHost };
+        })()
       : undefined;
     const skillsBinding = subagentResources ? createSubagentSkillsBinding({
       loadSkills: subagentResources.loadSkills,
@@ -2627,7 +2644,16 @@ export async function startRpcSession(
         : chatOnly
           ? { ...CHAT_ONLY_RESOURCE_LOADER_OPTIONS, extensionFactories: [exactSystemPromptExtension] }
         : forkChat
-          ? { noExtensions: true }
+          // Installed extensions and the MCP built-ins only when Settings allows them
+          // (lib/fork-chat-preference.ts). Beside MCP, the read-only policy always runs.
+          ? {
+              ...(forkExtensions ? {} : { noExtensions: true }),
+              ...(forkMcpOnly ? { additionalExtensionPaths: [...SUBAGENT_MCP_EXTENSION_PATHS] } : {}),
+              extensionFactories: [
+                ...(builtins?.extensions ?? forkMcpFactories?.extensions ?? []),
+                ...(forkMcp ? [createReadOnlyMcpPolicyExtension()] : []),
+              ],
+            }
         : {
             extensionFactories: [
               ...(builtins?.extensions ?? []),
@@ -2759,7 +2785,7 @@ export async function startRpcSession(
         ? () => contextFilesSystemPrompt(inner.resourceLoader.getAgentsFiles().agentsFiles)
         : undefined;
     exactSystemPromptRef.current = exactSystemPrompt;
-    const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost;
+    const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost ?? forkMcpFactories?.mcpHost;
     const wrapper = new AgentSessionWrapper(inner, {
       exactSystemPrompt,
       chatOnly,

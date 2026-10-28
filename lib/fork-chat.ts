@@ -13,6 +13,19 @@
 /** Forks of one question: three at most. */
 export const MAX_FORK_CHAT_MODELS = 3;
 
+/**
+ * What a fork may load beyond the read-only built-in tools; both off by default,
+ * chosen in Settings › General and read by the fork-chat route at every start.
+ * `extensions`: installed extensions and plugins. `mcp`: the built-ins that reach
+ * other tools (codemode, tool search, MCP servers), under the read-only MCP policy.
+ */
+export interface ForkChatCapabilities {
+  extensions: boolean;
+  mcp: boolean;
+}
+
+export const FORK_CHAT_CAPABILITIES_DEFAULT: ForkChatCapabilities = { extensions: false, mcp: false };
+
 export interface ForkChatModel {
   provider: string;
   modelId: string;
