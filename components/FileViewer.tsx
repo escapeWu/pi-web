@@ -29,9 +29,9 @@ import { DelimitedTable } from "./DelimitedTable";
 import { isDelimitedTablePath } from "@/lib/delimited-table";
 import { FrontmatterCard } from "./FrontmatterCard";
 import { captureSelectionAnchor, QuoteActions, SelectionPopover, type SelectionAnchor } from "./SelectionQuote";
-import { buildQuoteReference, inlineCode } from "@/lib/quote-reference";
+import { buildQuoteReference, fileQuoteHeader, lineColumnAt, type QuotePosition } from "@/lib/quote-reference";
 import { flashQuoteSource, reanchorQuoteHighlights } from "@/lib/quote-highlight";
-import { findTextRange } from "@/lib/text-anchor";
+import { findTextOffsets, findTextRange } from "@/lib/text-anchor";
 import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffGap, type UnifiedDiffLine } from "@/lib/patch";
 import type { GitFileDiffResponse } from "@/lib/git-types";
 import { useI18n } from "@/hooks/useI18n";
@@ -53,8 +53,12 @@ interface Props {
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   /** Put a quote of the selected text (naming this file) into the chat input; offered on a markdown preview. */
   onQuote?: (reference: string) => void;
-  /** Bring this passage into view in the markdown preview, once: a sent quote's "jump to source". `nonce` tells one request from the next. */
-  reveal?: { text: string; nonce: number } | null;
+  /**
+   * Bring this passage into view, once: a sent quote's "jump to source". With
+   * `from`/`to` it is a span of lines (the source view, exact); without, text
+   * the markdown preview has to match. `nonce` tells one request from the next.
+   */
+  reveal?: { text: string; from?: QuotePosition; to?: QuotePosition; nonce: number } | null;
   /** The request was answered, found or not. */
   onRevealHandled?: (nonce: number) => void;
   gitRefreshKey?: number;
@@ -214,6 +218,68 @@ function getSelectedSourceLineRange(root: HTMLElement, selection: Selection | nu
 
   if (startLine > endLine) return null;
   return { startLine, endLine };
+}
+
+/** Where `node`/`offset` sits inside the source view's line: line and column, both 1-based. */
+function lineColumnInSource(root: HTMLElement, node: Node | null, offset: number): QuotePosition | null {
+  if (!node || !root.contains(node)) return null;
+  const lineElement = closestSourceLine(node);
+  const content = lineElement?.querySelector<HTMLElement>(".file-source-line-content");
+  if (!lineElement || !content) return null;
+  const line = Number(lineElement.dataset.lineNumber);
+  if (!Number.isInteger(line)) return null;
+  if (!content.contains(node)) {
+    // The selection holds the line itself (a line picked whole), not text in it.
+    const wholeLine = node === lineElement || node === content;
+    return { line, column: wholeLine ? 1 : (content.textContent?.length ?? 0) + 1 };
+  }
+  const before = document.createRange();
+  before.selectNodeContents(content);
+  before.setEnd(node, offset);
+  return { line, column: before.toString().length + 1 };
+}
+
+/** The text of `fromLine`..`toLine` in the source view, whole lines. */
+function sourceLineRange(root: HTMLElement, fromLine: number, toLine: number): Range | null {
+  const start = root.querySelector<HTMLElement>(`.file-source-line[data-line-number="${fromLine}"] .file-source-line-content`);
+  const end = root.querySelector<HTMLElement>(`.file-source-line[data-line-number="${toLine}"] .file-source-line-content`);
+  if (!start || !end) return null;
+  const range = document.createRange();
+  range.setStart(start, 0);
+  range.setEnd(end, end.childNodes.length);
+  return range;
+}
+
+/**
+ * The span a selection in the source view covers. A browser range may start at
+ * the end of the line above or end at the start of the line below; a span of
+ * more than one line excludes such a boundary line.
+ */
+function getSelectionQuotePositions(root: HTMLElement, range: Range, lineText: (line: number) => string | undefined): { from: QuotePosition; to: QuotePosition } | null {
+  const start = lineColumnInSource(root, range.startContainer, range.startOffset);
+  const end = lineColumnInSource(root, range.endContainer, range.endOffset);
+  if (!start || !end) return null;
+  // A syntax-highlighted line can carry its line break in the DOM: a column
+  // never points past the file's own line.
+  const clamp = (position: QuotePosition): QuotePosition => {
+    const length = lineText(position.line)?.length;
+    return length === undefined ? position : { ...position, column: Math.min(position.column, length + 1) };
+  };
+  const from = clamp(start);
+  const to = clamp(end);
+  if (from.line === to.line || from.line > to.line) return { from, to };
+  const startLine = root.querySelector<HTMLElement>(`.file-source-line[data-line-number="${from.line}"] .file-source-line-content`);
+  if (startLine && from.column > (startLine.textContent?.length ?? 0)) {
+    return { from: { line: from.line + 1, column: 1 }, to };
+  }
+  const endLine = root.querySelector<HTMLElement>(`.file-source-line[data-line-number="${to.line}"] .file-source-line-content`);
+  if (endLine && to.column === 1) {
+    const movedLine = to.line - 1;
+    const length = lineText(movedLine)?.length;
+    const above = root.querySelector<HTMLElement>(`.file-source-line[data-line-number="${movedLine}"] .file-source-line-content`);
+    return { from, to: { line: movedLine, column: length !== undefined ? length + 1 : (above?.textContent?.length ?? 0) + 1 } };
+  }
+  return { from, to };
 }
 
 function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines }: SourceCodeRendererProps) {
@@ -1613,15 +1679,34 @@ function TextFileViewer({
     );
   }, [cwd, filePath, onMentionLines]);
 
-  // The toolbar under selected text in a markdown preview. A mode switch or a
-  // click anywhere else closes it (SelectionPopover), so no anchor outlives
-  // the preview it points into.
-  const quoteEnabled = !!onQuote && isMarkdown && effectiveDisplayMode === "preview";
-  const [quoteAnchor, setQuoteAnchor] = useState<SelectionAnchor | null>(null);
+  // The toolbar under selected text: in a markdown preview (rendered text,
+  // found back in the file for its position) and in the source view of any
+  // text file (line and column straight from the lines). Other previews — an
+  // HTML iframe, a table — have no text of the file to point at. A mode switch
+  // or a click anywhere else closes the toolbar (SelectionPopover), so no
+  // anchor outlives the view it points into.
+  const quoteEnabled = !!onQuote && (effectiveDisplayMode === "preview" ? isMarkdown : effectiveDisplayMode === "source");
+  const [quoteAnchor, setQuoteAnchor] = useState<(SelectionAnchor & { from?: QuotePosition; to?: QuotePosition }) | null>(null);
   const closeQuote = useCallback(() => setQuoteAnchor(null), []);
   const captureQuote = useCallback(() => {
-    setQuoteAnchor(captureSelectionAnchor(contentRef.current));
-  }, []);
+    const root = contentRef.current;
+    const anchor = captureSelectionAnchor(root);
+    if (!anchor || !root) {
+      setQuoteAnchor(null);
+      return;
+    }
+    let positions: { from: QuotePosition; to: QuotePosition } | null = null;
+    if (effectiveDisplayMode === "source") {
+      positions = getSelectionQuotePositions(root, anchor.range, (line) => sourceLines[line - 1]);
+    } else {
+      // Rendered text: where it sits in the file comes from the file itself.
+      const offsets = findTextOffsets(viewerContent, anchor.text);
+      if (offsets) {
+        positions = { from: lineColumnAt(viewerContent, offsets.start), to: lineColumnAt(viewerContent, offsets.end) };
+      }
+    }
+    setQuoteAnchor({ ...anchor, ...(positions ?? {}) });
+  }, [effectiveDisplayMode, sourceLines, viewerContent]);
 
   useEffect(() => {
     if (!onMentionLines || displayMode !== "source") return;
@@ -1689,32 +1774,65 @@ function TextFileViewer({
     }
     // `loading` ends a render before `data` arrives: that is not a failure.
     if (!data) return;
-    if (!isMarkdown || !hasPreview) {
-      handled();
-      return;
-    }
-    if (effectiveDisplayMode !== "preview") {
-      updateDisplayMode("preview");
-      return;
-    }
-    let frame = 0;
-    let attempts = 0;
-    const attempt = () => {
-      const content = contentRef.current;
-      const range = content ? findTextRange(content, reveal.text) : null;
-      if (!range && attempts++ < 20) {
-        frame = requestAnimationFrame(attempt);
+    const place = (content: HTMLElement, range: Range, top: number) => {
+      content.scrollTo({ top: Math.max(0, top - content.clientHeight * 0.3), behavior: "instant" });
+      flashQuoteSource(range, range.startContainer.parentElement);
+    };
+    const revealByText = () => {
+      if (!isMarkdown || !hasPreview) {
+        handled();
         return;
       }
-      if (range && content) {
-        const top = range.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop;
-        content.scrollTo({ top: Math.max(0, top - content.clientHeight * 0.3), behavior: "instant" });
-        flashQuoteSource(range, range.startContainer.parentElement);
+      if (effectiveDisplayMode !== "preview") {
+        updateDisplayMode("preview");
+        return;
       }
-      handled();
+      let frame = 0;
+      let attempts = 0;
+      const attempt = () => {
+        const content = contentRef.current;
+        const range = content ? findTextRange(content, reveal.text) : null;
+        if (!range && attempts++ < 20) {
+          frame = requestAnimationFrame(attempt);
+          return;
+        }
+        if (range && content) {
+          place(content, range, range.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop);
+        }
+        handled();
+      };
+      frame = requestAnimationFrame(attempt);
+      return () => cancelAnimationFrame(frame);
     };
-    frame = requestAnimationFrame(attempt);
-    return () => cancelAnimationFrame(frame);
+
+    // A quote made in the source view knows its lines: show those, exactly.
+    const fromLine = reveal.from?.line;
+    const toLine = reveal.to?.line;
+    if (fromLine !== undefined && toLine !== undefined) {
+      if (effectiveDisplayMode !== "source") {
+        updateDisplayMode("source");
+        return;
+      }
+      let frame = 0;
+      let attempts = 0;
+      const attempt = () => {
+        const content = contentRef.current;
+        const range = content ? sourceLineRange(content, fromLine, toLine) : null;
+        if (!range && attempts++ < 20) {
+          frame = requestAnimationFrame(attempt);
+          return;
+        }
+        if (range && content) {
+          const lineElement = content.querySelector<HTMLElement>(`.file-source-line[data-line-number="${fromLine}"]`);
+          const anchor = lineElement ?? content;
+          place(content, range, anchor.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop);
+        }
+        handled();
+      };
+      frame = requestAnimationFrame(attempt);
+      return () => cancelAnimationFrame(frame);
+    }
+    return revealByText();
   }, [reveal, loading, error, data, isMarkdown, hasPreview, effectiveDisplayMode, updateDisplayMode]);
 
   if (loading || (requestedInitialDisplayMode === "diff" && gitDiffLoading && !data)) {
@@ -2016,9 +2134,9 @@ function TextFileViewer({
           <QuoteActions
             reference={buildQuoteReference(
               quoteAnchor.text,
-              `${t("chat.quoteFromFile")} ${inlineCode(getRelativeFilePath(filePath, cwd))}`,
+              fileQuoteHeader(t("chat.quoteFromFile"), getRelativeFilePath(filePath, cwd), quoteAnchor.from, quoteAnchor.to),
             )}
-            mark={{ range: quoteAnchor.range, scope: filePath }}
+            mark={{ range: quoteAnchor.range, text: quoteAnchor.text, scope: filePath }}
             onQuote={onQuote}
             onDone={closeQuote}
           />

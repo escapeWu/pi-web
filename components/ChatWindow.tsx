@@ -12,7 +12,7 @@ import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-fi
 import { getFinalAnswerViews, keepWrittenFiles, type FinalAnswerViews } from "@/lib/turn-views";
 import { formatTurnDuration, getTurnDurationMs } from "@/lib/turn-duration";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
-import { buildQuoteReference, splitQuoteHeader } from "@/lib/quote-reference";
+import { buildQuoteReference, splitQuoteHeader, type QuotePosition } from "@/lib/quote-reference";
 import { flashQuoteSource } from "@/lib/quote-highlight";
 import { findQuotePassage, findQuoteSourceIndex, findQuoteSourceInChat } from "@/lib/quote-source";
 import { resolveLocalFilePath } from "@/lib/file-links";
@@ -96,8 +96,8 @@ interface Props {
   onOpenSettings?: (section: SettingsSection) => void;
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
   onOpenFile?: (filePath: string, page?: number) => void;
-  /** Open a file and bring a quoted passage of it into view ("jump to source" on a sent quote that names the file). */
-  onRevealQuoteInFile?: (filePath: string, text: string) => void;
+  /** Open a file and bring a quoted passage of it into view ("jump to source" on a sent quote that names the file), by its lines when the quote names them. */
+  onRevealQuoteInFile?: (filePath: string, text: string, from?: QuotePosition, to?: QuotePosition) => void;
   /** Files dropped onto the chat were written into the working directory. */
   onFilesUploaded?: () => void;
   onOpenSubagent?: (sessionId: string, label: string) => void;
@@ -909,11 +909,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // opened, the window widened) and the passage found on the page in it.
   const [quoteRevealEntryId, setQuoteRevealEntryId] = useState<string | null>(null);
   const jumpToQuoteSource = useCallback(async (blockquote: HTMLElement): Promise<boolean> => {
-    const { filePath, body } = splitQuoteHeader(blockquote.innerText);
+    const { filePath, from, to, body } = splitQuoteHeader(blockquote.innerText);
     if (filePath) {
       const absolute = resolveLocalFilePath(filePath, messageCwd);
       if (!absolute || !onRevealQuoteInFile) return false;
-      onRevealQuoteInFile(absolute, body);
+      onRevealQuoteInFile(absolute, body, from ?? undefined, to ?? undefined);
       return true;
     }
     const chat = messageContentRef.current;
@@ -1521,7 +1521,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               {quoteError && <div role="alert" style={{ color: "#dc2626", fontSize: 12, overflowWrap: "anywhere" }}>{quoteError}</div>}
             </fieldset>
           ) : (
-            <QuoteActions reference={buildQuoteReference(quotedSelection.text)} mark={{ range: quotedSelection.range }} onQuote={quoteSelectionHere} onDone={closeQuotedSelection}>
+            <QuoteActions reference={buildQuoteReference(quotedSelection.text)} mark={{ range: quotedSelection.range, text: quotedSelection.text }} onQuote={quoteSelectionHere} onDone={closeQuotedSelection}>
               {onAskInNewChat && quotedSelection.sourceEntryId && !bashRunning && (
                 <button
                   type="button"

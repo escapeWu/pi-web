@@ -23,7 +23,7 @@ interface QuoteMark {
   /** The text the composer holds while the mark stands. */
   reference: string;
   range: Range;
-  /** The passage's own text, to find it again when its page is drawn again. */
+  /** The passage's own text, to find it again when its page is drawn again. It is the selection's text as the reader copied it, not `range.toString()`: a source view's line numbers are `user-select: none`, so the range holds them and the selection does not. */
   text: string;
   /** What the page is called when it can be drawn again (a file's path); a chat's messages are not found again. */
   scope?: string;
@@ -53,9 +53,9 @@ function publish(): void {
   else CSS.highlights.set(QUOTE_HIGHLIGHT, new Highlight(...marks.map((mark) => mark.range)));
 }
 
-/** Marks `range` while `reference` stands in the composer. */
-export function addQuoteHighlight(reference: string, range: Range, scope?: string): void {
-  marks = [...marks, { reference, range, text: range.toString(), scope }];
+/** Marks `range` while `reference` stands in the composer. `text` is the passage as selected. */
+export function addQuoteHighlight(reference: string, range: Range, text: string, scope?: string): void {
+  marks = [...marks, { reference, range, text, scope }];
   publish();
 }
 

@@ -127,8 +127,13 @@ export function SelectionPopover({ anchor, onClose, label, dialog = false, busy 
 interface QuoteActionsProps {
   /** The quote as it is inserted or copied. */
   reference: string;
-  /** The quoted passage: it stays marked on the page while the quote stands in the composer. `scope` names a page that can be drawn again (a file's path), so the mark follows it. */
-  mark?: { range: Range; scope?: string };
+  /**
+   * The quoted passage: it stays marked on the page while the quote stands in
+   * the composer. `text` is the passage as selected (`range.toString()` would
+   * also hold a source view's line numbers); `scope` names a page that can be
+   * drawn again (a file's path), so the mark follows it.
+   */
+  mark?: { range: Range; text: string; scope?: string };
   onQuote: (reference: string) => void;
   /** The action is done; the popover can go. */
   onDone: () => void;
@@ -160,7 +165,7 @@ export function QuoteActions({ reference, mark, onQuote, onDone, children }: Quo
         aria-label={t("chat.quote")}
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => {
-          if (mark) addQuoteHighlight(reference, mark.range, mark.scope);
+          if (mark) addQuoteHighlight(reference, mark.range, mark.text, mark.scope);
           onQuote(reference);
           onDone();
         }}

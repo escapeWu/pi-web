@@ -92,3 +92,14 @@ export function findTextRange(root: Node, text: string, accept?: (node: Text) =>
   range.setEnd(nodes[match.endChunk], endWithPunctuation(nodes[match.endChunk].data, match.endOffset));
   return range;
 }
+
+/** Where `text`'s letters and digits first occur in `content`, as offsets into it; null when they do not. */
+export function findTextOffsets(content: string, text: string): { start: number; end: number } | null {
+  const needle = compactText(text);
+  if (!needle) return null;
+  const index = indexChunks([content]);
+  const at = index.text.indexOf(needle);
+  if (at === -1) return null;
+  const last = at + needle.length - 1;
+  return { start: index.start[at], end: endWithPunctuation(content, index.end[last]) };
+}

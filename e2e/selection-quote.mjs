@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { showSidebarFiles } from "./sidebar.mjs";
 
-export const quoteNotesFixture = "# Quote notes\n\nThe deploy window opens at **nine** on Friday.\n\nA second paragraph with `inline code`.\n";
+// Line 6 is too long to quote whole: a quote keeps its beginning and its end.
+export const LONG_LINE = "The rollback plan keeps the previous build beside the new one, so an operator who sees a failing check can put the old one back without waiting for a rebuild, and the window closes with the release notes linking both builds.";
+export const quoteNotesFixture = `# Quote notes\n\nThe deploy window opens at **nine** on Friday.\n\nA second paragraph with \`inline code\`.\n${LONG_LINE}\n`;
 const PARAGRAPH = "The deploy window opens at nine on Friday.";
 const FINDING = "Second finding: the deploy window matters.";
 
@@ -40,6 +42,8 @@ export function quotedSessionEntries(message) {
     reply("a5", "u5", "It is the safe place."),
     message("u6", "a5", "user", "> Nothing like this anywhere\n\nHmm"),
     reply("a6", "u6", "Not sure."),
+    message("u7", "a6", "user", `> Quoted from \`quote-notes.md\` L3:1 ~ L3:47\n>\n> ${PARAGRAPH}\n\nWhere exactly?`),
+    reply("a7", "u7", "Line 3."),
   ];
 }
 
@@ -84,10 +88,14 @@ export async function checkSelectionQuote(page, markdownFile) {
   await quoteButton.click();
   assert.deepEqual(await markedPassages(page), [PARAGRAPH]);
   const value = await composer.inputValue();
-  const match = /^Typed first\n\n> Quoted from `([^`]+)`\n>\n> (.+)\n\n$/.exec(value);
+  // The header names the file and where in it the passage is: the paragraph is
+  // line 3, columns 1 to 47 — the file's own line, whose `**nine**` the preview
+  // rendered as just "nine".
+  const match = /^Typed first\n\n> Quoted from `([^`]+)` L(\d+):(\d+) ~ L(\d+):(\d+)\n>\n> (.+)\n\n$/.exec(value);
   assert.ok(match, `Unexpected composer text: ${JSON.stringify(value)}`);
   assert.ok(match[1].endsWith("quote-notes.md"), `The header names the file: ${match[1]}`);
-  assert.equal(match[2], PARAGRAPH);
+  assert.deepEqual([match[2], match[3], match[4], match[5]], ["3", "1", "3", "47"], "the paragraph's own lines and columns");
+  assert.equal(match[6], PARAGRAPH);
   await page.keyboard.type("ok");
   assert.ok((await composer.inputValue()).endsWith("\n\nok"), "The caret waits below the quote");
 
@@ -96,24 +104,40 @@ export async function checkSelectionQuote(page, markdownFile) {
   await selectParagraph(paragraph);
   await copyButton.click();
   await page.getByRole("button", { name: "Copied", exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `> Quoted from \`${match[1]}\`\n>\n> ${PARAGRAPH}`);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `> Quoted from \`${match[1]}\` L3:1 ~ L3:47\n>\n> ${PARAGRAPH}`);
   await toolbar.waitFor({ state: "detached" });
 
-  // Escape dismisses it, and the source view offers none.
+  // Escape dismisses it.
   await selectParagraph(paragraph);
   await toolbar.waitFor();
   await page.keyboard.press("Escape");
   await toolbar.waitFor({ state: "detached" });
+  // The same paragraph picked in the source view: the same file and lines. The
+  // source shows the file's own text, so the passage carries its `**` marks.
+  await composer.fill("");
   await panel.getByRole("button", { name: "Source", exact: true }).click();
   const sourceLine = panel.locator(".file-source-view", { hasText: "Quote notes" });
   await sourceLine.waitFor();
   await sourceLine.getByText(PARAGRAPH.slice(0, 12)).first().click({ clickCount: 3 });
-  await page.waitForTimeout(200);
-  assert.equal(await toolbar.count(), 0, "Source view has no quote toolbar");
+  await toolbar.waitFor();
+  await quoteButton.click();
+  const fromSource = /^> Quoted from `([^`]+)` L(\d+):(\d+) ~ L(\d+):(\d+)\n>\n> (.+)\n\n$/.exec(await composer.inputValue());
+  assert.ok(fromSource, `Unexpected composer text from the source view: ${JSON.stringify(await composer.inputValue())}`);
+  assert.deepEqual([fromSource[2], fromSource[3], fromSource[4], fromSource[5]], ["3", "1", "3", "47"], "the source view knows the same lines");
+  assert.equal(fromSource[6], "The deploy window opens at **nine** on Friday.");
+  // A long line is quoted by its beginning and its end, never whole.
+  await composer.fill("");
+  await sourceLine.getByText("The rollback plan").first().click({ clickCount: 3 });
+  await toolbar.waitFor();
+  await quoteButton.click();
+  const longQuote = /^> Quoted from `([^`]+)` L6:1 ~ L6:(\d+)\n>\n> (.{80}) \.\.\.\. (.{80})\n\n$/.exec(await composer.inputValue());
+  assert.ok(longQuote, `A long passage is cut: ${JSON.stringify((await composer.inputValue()).slice(0, 160))}`);
+  assert.ok(longQuote[3].startsWith("The rollback plan keeps"), "the quote keeps the beginning");
+  assert.ok(longQuote[4].endsWith("linking both builds."), "the quote keeps the end");
   await panel.getByRole("button", { name: "Preview", exact: true }).click();
   // The preview was drawn anew; the mark is found in it again.
-  await page.waitForFunction(() => [...(CSS.highlights.get("pi-quote") ?? [])].some((range) => range.toString().includes("deploy window")));
-  assert.deepEqual(await markedPassages(page), [PARAGRAPH], "Typing and switching views leave the mark");
+  await page.waitForFunction(() => [...(CSS.highlights.get("pi-quote") ?? [])].some((range) => range.toString().includes("rollback plan")));
+  assert.deepEqual(await markedPassages(page), [LONG_LINE], "Typing and switching views leave the mark");
   await composer.fill("");
   await page.waitForFunction(() => !CSS.highlights.get("pi-quote")?.size);
   // Leave the layout as checkFilePanel does: the open panel narrows the chat the next checks measure.
@@ -156,13 +180,21 @@ export async function checkQuoteJump(page, { base, sessionId }) {
   await page.waitForFunction(() => !CSS.highlights.has("pi-quote-flash"), null, { timeout: 5000 });
 
   // A file quote opens the file and flashes the passage in its preview.
-  const fromFile = page.locator(".quote-jump-wrap", { hasText: "Quoted from" });
+  // Two quotes name the file: this one says nothing about lines, so its passage is found by text.
+  const fromFile = page.locator(".quote-jump-wrap", { hasText: "Quoted from" }).first();
   await fromFile.hover();
   await jumpButton(fromFile).click();
   const panel = page.locator("#file-panel");
   await panel.locator(".markdown-file-preview p", { hasText: PARAGRAPH }).waitFor();
   await page.waitForFunction(() => [...(CSS.highlights.get("pi-quote-flash") ?? [])].some((range) => range.startContainer.parentElement?.closest("#file-panel")));
   assert.deepEqual(await flashed(), [{ text: PARAGRAPH, in: "file-panel" }]);
+
+  // A quote that names the lines opens the source view at them, without matching text.
+  const withLines = page.locator(".quote-jump-wrap", { hasText: "L3:1 ~ L3:47" });
+  await withLines.hover();
+  await jumpButton(withLines).click();
+  await panel.locator('.file-source-line[data-line-number="3"]').waitFor();
+  await page.waitForFunction(() => [...(CSS.highlights.get("pi-quote-flash") ?? [])].some((range) => range.startContainer.parentElement?.closest(".file-source-view")));
 
   // A quote of words that are nowhere says so, then offers the jump again.
   const nowhere = page.locator(".quote-jump-wrap", { hasText: "Nothing like this" });

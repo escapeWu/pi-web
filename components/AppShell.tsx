@@ -32,6 +32,7 @@ import { sendAgentCommand } from "@/lib/agent-client";
 import { preferenceWithLevel, preferenceWithModel, titleMenuEntries, type TitleMenuModel } from "@/lib/title-menu";
 import type { TitleModelPreference } from "@/lib/title-model-preference";
 import { getFileName } from "@/lib/file-paths";
+import type { QuotePosition } from "@/lib/quote-reference";
 import { buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import {
   claimExtensionAttentionNotification,
@@ -1354,12 +1355,12 @@ export function AppShell() {
   // "Jump to source" on a sent quote that names a file: open it, then the
   // viewer scrolls the quoted passage into view (FileViewer's `reveal`). The
   // request belongs to that file's tab and goes when another tab takes over.
-  const [quoteReveal, setQuoteReveal] = useState<{ tabId: string; text: string; nonce: number } | null>(null);
+  const [quoteReveal, setQuoteReveal] = useState<{ tabId: string; text: string; from?: QuotePosition; to?: QuotePosition; nonce: number } | null>(null);
   const quoteRevealNonceRef = useRef(0);
-  const handleRevealQuote = useCallback((filePath: string, text: string) => {
+  const handleRevealQuote = useCallback((filePath: string, text: string, from?: QuotePosition, to?: QuotePosition) => {
     handleOpenFile(filePath, getFileName(filePath), { sourceSessionId: selectedSession?.id ?? null });
     quoteRevealNonceRef.current += 1;
-    setQuoteReveal({ tabId: `file:${filePath}`, text, nonce: quoteRevealNonceRef.current });
+    setQuoteReveal({ tabId: `file:${filePath}`, text, from, to, nonce: quoteRevealNonceRef.current });
   }, [handleOpenFile, selectedSession?.id]);
   const handleQuoteRevealHandled = useCallback((nonce: number) => {
     setQuoteReveal((current) => (current?.nonce === nonce ? null : current));
