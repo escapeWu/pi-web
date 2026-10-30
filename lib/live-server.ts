@@ -1,7 +1,9 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import { createReadStream, watch, type FSWatcher } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
+import { isLiveSharePrefix, liveSharePrefix } from "./live-share-path";
 import { isLoopbackHost } from "./open-in-file-manager";
 
 /**
@@ -18,6 +20,8 @@ export interface LiveServer {
   port: number;
   /** `http://localhost:<port>` */
   origin: string;
+  /** Names this server in `/api/live/p/<token>/…` for a browser on another machine. */
+  token: string;
 }
 
 interface LiveRecord extends LiveServer {
@@ -25,6 +29,7 @@ interface LiveRecord extends LiveServer {
   watcher: FSWatcher | null;
   clients: Set<http.ServerResponse>;
   heartbeat: ReturnType<typeof setInterval>;
+  lastActivity: number;
 }
 
 declare global {
@@ -34,10 +39,16 @@ declare global {
 /** Oldest server is stopped when a new one would exceed this. */
 export const LIVE_SERVER_LIMIT = 8;
 export const LIVE_EVENTS_PATH = "/__live";
+/** A server nobody has asked anything, with no page listening, is stopped after this. */
+export const LIVE_IDLE_MS = 30 * 60_000;
+/** Pi Web's reverse proxy tells the server where it is mounted with this header. */
+export const LIVE_PREFIX_HEADER = "x-live-prefix";
 
 const RELOAD_DEBOUNCE_MS = 80;
 const HEARTBEAT_MS = 25_000;
-const RELOAD_SCRIPT = `<script>(function(){try{var s=new EventSource(${JSON.stringify(LIVE_EVENTS_PATH)});s.onmessage=function(){location.reload()}}catch(e){}})()</script>`;
+function reloadScript(eventsPath: string): string {
+  return `<script>(function(){try{var s=new EventSource(${JSON.stringify(eventsPath)});s.onmessage=function(){location.reload()}}catch(e){}})()</script>`;
+}
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -79,11 +90,12 @@ export function liveContentType(file: string): string {
 }
 
 /** Puts the reload script before `</body>`, or at the end without one. */
-export function injectReloadScript(html: string): string {
+export function injectReloadScript(html: string, eventsPath = LIVE_EVENTS_PATH): string {
+  const script = reloadScript(eventsPath);
   const closing = html.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
   return closing === -1
-    ? html + RELOAD_SCRIPT
-    : html.slice(0, closing) + RELOAD_SCRIPT + html.slice(closing);
+    ? html + script
+    : html.slice(0, closing) + script + html.slice(closing);
 }
 
 /** The folder a request path names, or null for anything that could leave the root. */
@@ -131,6 +143,7 @@ async function serveFile(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   requestPath: string,
+  eventsPath: string,
 ): Promise<void> {
   const joined = resolveLiveTarget(record.root, requestPath);
   if (!joined) return reply(res, 404, "Not found");
@@ -154,7 +167,7 @@ async function serveFile(
   const headers: http.OutgoingHttpHeaders = { "Content-Type": type, "Cache-Control": "no-store" };
 
   if (type.startsWith("text/html")) {
-    const body = Buffer.from(injectReloadScript(await readFile(target, "utf8")), "utf8");
+    const body = Buffer.from(injectReloadScript(await readFile(target, "utf8"), eventsPath), "utf8");
     res.writeHead(200, { ...headers, "Content-Length": body.length });
     res.end(req.method === "HEAD" ? undefined : body);
     return;
@@ -191,6 +204,7 @@ function handleRequest(record: LiveRecord, req: http.IncomingMessage, res: http.
   // A page on another site can aim a rebound hostname at this port; only the
   // loopback names the browser was given are answered.
   if (!isLoopbackHost(req.headers.host)) return reply(res, 403, "Forbidden");
+  record.lastActivity = Date.now();
   if (req.method !== "GET" && req.method !== "HEAD") return reply(res, 405, "Method not allowed");
 
   let pathname: string;
@@ -212,7 +226,14 @@ function handleRequest(record: LiveRecord, req: http.IncomingMessage, res: http.
     return;
   }
 
-  serveFile(record, req, res, pathname).catch(() => {
+  // Behind Pi Web's reverse proxy the page lives under /api/live/p/<token>, so
+  // the reload script must name the events stream there, not at the root.
+  const mounted = req.headers[LIVE_PREFIX_HEADER];
+  const eventsPath = typeof mounted === "string" && isLiveSharePrefix(mounted)
+    ? `${mounted}${LIVE_EVENTS_PATH}`
+    : LIVE_EVENTS_PATH;
+
+  serveFile(record, req, res, pathname, eventsPath).catch(() => {
     if (!res.headersSent) reply(res, 500, "Server error");
     else res.destroy();
   });
@@ -247,7 +268,7 @@ function registry(): Map<string, LiveRecord> {
 }
 
 function publicView(record: LiveRecord): LiveServer {
-  return { root: record.root, port: record.port, origin: record.origin };
+  return { root: record.root, port: record.port, origin: record.origin, token: record.token };
 }
 
 function close(record: LiveRecord): void {
@@ -257,6 +278,29 @@ function close(record: LiveRecord): void {
   record.clients.clear();
   record.server.close();
   record.server.closeAllConnections();
+}
+
+/** Stops every server nobody has used for LIVE_IDLE_MS and has no page open on. */
+export function reapIdleLiveServers(now = Date.now()): number {
+  let stopped = 0;
+  for (const [root, record] of registry()) {
+    if (record.clients.size === 0 && now - record.lastActivity > LIVE_IDLE_MS) {
+      close(record);
+      registry().delete(root);
+      stopped += 1;
+    }
+  }
+  return stopped;
+}
+
+/** The running server a share token names, or null. Constant-time per candidate. */
+export function findLiveServerByToken(token: string): LiveServer | null {
+  const wanted = Buffer.from(token);
+  for (const record of registry().values()) {
+    const candidate = Buffer.from(record.token);
+    if (candidate.length === wanted.length && timingSafeEqual(candidate, wanted)) return publicView(record);
+  }
+  return null;
 }
 
 /** The server for a folder, if one is running. */
@@ -290,11 +334,14 @@ export async function startLiveServer(dir: string): Promise<LiveServer> {
     root,
     port,
     origin: `http://localhost:${port}`,
+    token: randomBytes(16).toString("base64url"),
+    lastActivity: Date.now(),
     server,
     watcher: null,
     clients: new Set(),
     heartbeat: setInterval(() => {
       for (const client of record.clients) client.write(": ping\n\n");
+      reapIdleLiveServers();
     }, HEARTBEAT_MS),
   };
   // A live preview never keeps the process alive.
@@ -321,4 +368,10 @@ export async function stopLiveServer(dir: string): Promise<boolean> {
 export function liveFileUrl(server: LiveServer, file: string): string {
   const relative = path.relative(server.root, file).split(path.sep).map(encodeURIComponent).join("/");
   return `${server.origin}/${relative}`;
+}
+
+/** The address of `file` through Pi Web (`/api/live/p/<token>/…`), for a browser that is not on this machine. */
+export function liveShareFileUrl(server: LiveServer, file: string): string {
+  const relative = path.relative(server.root, file).split(path.sep).map(encodeURIComponent).join("/");
+  return `${liveSharePrefix(server.token)}/${relative}`;
 }

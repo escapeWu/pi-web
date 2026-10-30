@@ -1938,11 +1938,11 @@ function TextFileViewer({
                     target="_blank"
                     rel="noreferrer"
                     className="file-viewer-mode-button"
-                    title={`${t("i18n.openLiveTab")} · ${live.url}`}
+                    title={live.remote ? t("i18n.openLiveTabShared") : `${t("i18n.openLiveTab")} · ${live.url}`}
                     style={{ display: "inline-flex", alignItems: "center", gap: 5, textDecoration: "none", color: "var(--text)" }}
                   >
                     <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: "#4ade80" }} />
-                    {new URL(live.url).host}
+                    {live.remote ? t("i18n.liveShared") : new URL(live.url).host}
                   </a>
                   <button
                     type="button"
@@ -2079,8 +2079,12 @@ function TextFileViewer({
           <iframe
             key={live.url}
             src={live.url}
-            // The page runs on its own localhost origin, apart from Pi Web's.
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
+            // On localhost the page has an origin of its own, apart from Pi Web's. A
+            // remote one is served from Pi Web's origin, so it stays sandboxed
+            // without allow-same-origin: its scripts must never act as Pi Web.
+            sandbox={live.remote
+              ? "allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+              : "allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"}
             style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
             title={t("i18n.htmlPreview")}
           />

@@ -4,6 +4,7 @@ import {
   recordAuthFailure,
   retryAfterSeconds,
 } from "@/lib/auth-throttle";
+import { isLiveSharePath } from "@/lib/live-share-path";
 import {
   isApiRequestAllowed,
   isApiRequestHostAllowed,
@@ -26,6 +27,15 @@ function tooManyAttempts(retryAfterMs: number): NextResponse {
 }
 
 export function proxy(request: NextRequest) {
+  // A shared live preview (lib/live-share-path.ts) is its own credential: the
+  // page's assets are fetched by an opaque-origin iframe, which carries neither
+  // the login cookie nor a same-site Fetch Metadata. The route sandboxes it.
+  if (isLiveSharePath(request.nextUrl.pathname)) {
+    return isApiRequestHostAllowed(request)
+      ? NextResponse.next()
+      : new NextResponse("Untrusted request", { status: 403 });
+  }
+
   const isApiRequest = request.nextUrl.pathname === "/api"
     || request.nextUrl.pathname.startsWith("/api/");
   const isTrustedRequest = isApiRequest

@@ -3,15 +3,17 @@
 import { useCallback, useEffect, useState } from "react";
 
 interface LiveState {
-  /** Go Live can run here: Pi Web and the browser share a machine. */
+  /** The probe answered: Go Live is offered. */
   supported: boolean;
   /** The file's address on its live server, while one runs. */
   url: string | null;
+  /** The browser is not on Pi Web's machine: `url` is a link-protected path on Pi Web itself. */
+  remote: boolean;
   busy: boolean;
   error: string | null;
 }
 
-const IDLE: LiveState = { supported: false, url: null, busy: false, error: null };
+const IDLE: LiveState = { supported: false, url: null, remote: false, busy: false, error: null };
 
 async function request(method: "GET" | "POST" | "DELETE", filePath: string): Promise<Record<string, unknown>> {
   const response = method === "GET"
@@ -37,7 +39,7 @@ export function useLiveServer(filePath: string, enabled: boolean) {
     request("GET", filePath)
       .then((body) => {
         if (cancelled) return;
-        setState({ ...IDLE, supported: body.supported === true, url: typeof body.url === "string" ? body.url : null });
+        setState({ ...IDLE, supported: body.supported === true, remote: body.remote === true, url: typeof body.url === "string" ? body.url : null });
       })
       .catch(() => {});
     return () => {
@@ -50,7 +52,7 @@ export function useLiveServer(filePath: string, enabled: boolean) {
     try {
       const body = await request("POST", filePath);
       const url = typeof body.url === "string" ? body.url : null;
-      setState({ ...IDLE, supported: true, url });
+      setState({ ...IDLE, supported: true, remote: body.remote === true, url });
       return url;
     } catch (error) {
       setState((current) => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }));
@@ -62,7 +64,7 @@ export function useLiveServer(filePath: string, enabled: boolean) {
     setState((current) => ({ ...current, busy: true, error: null }));
     try {
       await request("DELETE", filePath);
-      setState({ ...IDLE, supported: true });
+      setState((current) => ({ ...IDLE, supported: true, remote: current.remote }));
     } catch (error) {
       setState((current) => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }));
     }
