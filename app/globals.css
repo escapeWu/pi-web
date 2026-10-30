@@ -514,6 +514,15 @@ html.dark {
   color: var(--text-dim);
 }
 
+/* The authenticator code beside the password: a short field behind a divider. */
+.web-login-form input.web-login-code {
+  flex: 0 0 8.5ch;
+  padding-left: 10px;
+  border-left: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+}
+
 .web-login-error {
   min-height: 17px;
   margin: 7px 4px 0;

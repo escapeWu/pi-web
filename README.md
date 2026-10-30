@@ -62,7 +62,7 @@ For port and hostname, command-line options override the corresponding environme
 | `PI_WEB_SKIP_VERSION_CHECK=1` | Disable Pi Web update checks | Unset |
 | `PI_WEB_ALLOWED_HOSTS` | Additional exact proxy or custom hostnames, comma-separated | Unset |
 | `PI_WEB_UPLOAD_MAX_FILE_MB` | Default maximum size per uploaded file, in MiB (1–100, whole numbers); invalid values use the default. A limit saved in Settings › General overrides it. Each batch is limited to 100 MiB | `50` |
-| `PI_WEB_PASSWORD` | Enable browser password login; API clients may use Basic Auth with username `pi` | Authentication disabled |
+| `PI_WEB_PASSWORD` | Enable browser password login; API clients may use Basic Auth with username `pi` (refused while [two-factor login](#two-factor-login) is on) | Authentication disabled |
 | `PI_WEB_IDLE_TIMEOUT_MS` | Session idle timeout in milliseconds, up to `2147483647`; `0` disables idle shutdown; invalid or out-of-range values use the default | `600000` (10 min) |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | How long extensions get to handle `session_shutdown` before a closing session is disposed anyway, in milliseconds up to `2147483647`; `0`, invalid or out-of-range values use the default | `5000` (5 s) |
 
@@ -86,6 +86,21 @@ PI_WEB_PASSWORD='a-long-random-password' pi-web --hostname 0.0.0.0
 ```
 
 Password authentication does not encrypt the connection. Do not expose Pi Web over plain HTTP to the internet; use HTTPS through a trusted reverse proxy or a trusted VPN. If a reverse proxy sends an external hostname, add that exact name to `PI_WEB_ALLOWED_HOSTS`. This allow-list does not change the address Pi Web binds to.
+
+### Two-factor login
+
+Add a second login factor, a time-based code from an authenticator app (1Password, Aegis, Google Authenticator, ...). It applies only while `PI_WEB_PASSWORD` is set.
+
+- **In the app:** Settings › General › Two-factor login. *Turn on* asks for your password, shows a QR code (and the key, to type in by hand) for the authenticator app, and saves it only once you enter the 6-digit code the app shows. *Change authenticator* and *Turn off* ask for your password and a code from the current authenticator.
+- **On the machine that runs Pi Web:**
+
+```bash
+pi-web 2fa setup     # shows a QR code, then asks for the app's code to confirm
+pi-web 2fa status
+pi-web 2fa disable   # lost the device? run this on the host
+```
+
+The secret is stored in `pi-web-2fa.json` beside pi's own files (mode 0600). It applies at once, with no restart. Login then asks for the password and the current code. Turning it on, changing it or turning it off signs every other browser out, and `Authorization: Basic` is refused for API clients while it is on. Each code works for one login only. If the file becomes unreadable, every login is refused rather than falling back to the password alone; `pi-web 2fa disable` on the host recovers.
 
 ### HTTP Proxy
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { I18nProvider, useI18n } from "@/hooks/useI18n";
 import { safeLoginDestination } from "@/lib/login-destination";
 
@@ -13,11 +13,31 @@ function safeDestination(): string {
 function LoginForm() {
   const { t } = useI18n();
   const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  // Whether the server also asks for an authenticator code (lib/two-factor.ts).
+  const [twoFactor, setTwoFactor] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/web-auth")
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: { twoFactor?: boolean } | null) => { if (!cancelled && data?.twoFactor === true) setTwoFactor(true); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   const failureMessage = async (response: Response): Promise<string> => {
-    if (response.status === 401) return t("auth.invalidPassword");
+    if (response.status === 503) return t("auth.twoFactorUnavailable");
+    if (response.status === 401) {
+      const body = await response.json().catch(() => null) as { twoFactor?: boolean } | null;
+      if (body?.twoFactor === true) {
+        setTwoFactor(true);
+        return t("auth.invalidCredentials");
+      }
+      return t("auth.invalidPassword");
+    }
     if (response.status !== 429) return t("auth.loginFailed");
     const seconds = Number(response.headers.get("retry-after"));
     return t("auth.tooManyAttempts", { seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 1 });
@@ -31,7 +51,7 @@ function LoginForm() {
       const response = await fetch("/api/web-auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify(twoFactor ? { password, code: code.replace(/\s/g, "") } : { password }),
       });
       if (!response.ok) {
         setError(await failureMessage(response));
@@ -69,7 +89,25 @@ function LoginForm() {
               required
               disabled={busy}
             />
-            <button type="submit" disabled={busy || !password}>
+            {twoFactor && (
+              <>
+                <label className="web-login-label" htmlFor="web-login-code">{t("auth.twoFactorCode")}</label>
+                <input
+                  id="web-login-code"
+                  className="web-login-code"
+                  type="text"
+                  inputMode="numeric"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  placeholder={t("auth.twoFactorCode")}
+                  autoComplete="one-time-code"
+                  maxLength={7}
+                  required
+                  disabled={busy}
+                />
+              </>
+            )}
+            <button type="submit" disabled={busy || !password || (twoFactor && code.replace(/\s/g, "").length !== 6)}>
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <line x1="2" y1="7" x2="11" y2="7" />
                 <polyline points="7.5 3 12 7 7.5 11" />

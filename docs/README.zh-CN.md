@@ -83,6 +83,21 @@ PI_WEB_PASSWORD='足够长的随机密码' pi-web --hostname 0.0.0.0
 
 密码认证不会加密连接。不要通过明文 HTTP 将 Pi Web 暴露到互联网；远程访问应使用可信反向代理提供 HTTPS，或通过可信 VPN。如果反向代理传递外部主机名，请把该名称精确加入 `PI_WEB_ALLOWED_HOSTS`。这个白名单不会改变 Pi Web 的监听地址。
 
+### 两步验证登录
+
+可以添加第二登录因子：认证器应用（1Password、Aegis、Google Authenticator 等）生成的基于时间的验证码。仅在设置了 `PI_WEB_PASSWORD` 时有效。
+
+- **在应用里：** 设置 › 通用 › 两步验证登录。「开启」会再次要求输入密码，显示供认证器应用扫描的二维码（以及可手动输入的密钥），输入应用显示的 6 位验证码确认后才会保存。「更换认证器」和「关闭」需要输入密码和当前认证器的验证码。
+- **在运行 Pi Web 的机器上：**
+
+```bash
+pi-web 2fa setup     # 显示二维码，再输入应用中的验证码确认
+pi-web 2fa status
+pi-web 2fa disable   # 设备丢失？在主机上运行它
+```
+
+密钥保存在 pi 自身文件旁的 `pi-web-2fa.json`（权限 0600）。它立即生效、无需重启。之后登录需要密码和当前验证码。开启、更换或关闭都会让其他浏览器登出，开启期间 API 客户端的 `Authorization: Basic` 会被拒绝。每个验证码只能登录一次。若文件无法读取，所有登录都会被拒绝，而不是退回只验证密码；在主机上运行 `pi-web 2fa disable` 即可恢复。
+
 ### HTTP 代理
 
 服务端的模型和 API 请求会读取标准的 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY` 环境变量。

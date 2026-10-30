@@ -38,6 +38,7 @@ import { PluginsConfig } from "./PluginsConfig";
 import { McpConfig } from "./McpConfig";
 import { ConfigButton, ConfigSwitch } from "./SettingsUi";
 import { FontSettings } from "./FontSettings";
+import { TwoFactorSettings } from "./TwoFactorSettings";
 
 interface Props {
   cwd: string | null;
@@ -720,6 +721,12 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           })}
         </div>
       </section>
+
+      {webAuthEnabled && (
+        <section className="settings-general-section">
+          <TwoFactorSettings />
+        </section>
+      )}
 
       {webAuthEnabled && (
         <section className="settings-general-section">

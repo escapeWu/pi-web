@@ -1962,6 +1962,126 @@
   font-size: 11px;
 }
 
+/* Settings › General › Two-factor login: status row, the password / code form, and the QR step. */
+.settings-two-factor-status,
+.settings-two-factor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-two-factor-badge {
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.settings-two-factor-badge.is-on {
+  border-color: color-mix(in srgb, #22c55e 55%, var(--border));
+  color: #16a34a;
+}
+
+html.dark .settings-two-factor-badge.is-on {
+  color: #4ade80;
+}
+
+.settings-two-factor-notice {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.settings-two-factor-note {
+  margin: 8px 0 0;
+}
+
+.settings-two-factor-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 360px;
+}
+
+.settings-two-factor-step {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-two-factor-scan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+/* The code carries its own white ground and quiet zone; a dark theme must not tint it. */
+.settings-two-factor-qr {
+  flex-shrink: 0;
+  width: 176px;
+  height: 176px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.settings-two-factor-key {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.settings-two-factor-key code {
+  max-width: 14em;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.settings-two-factor-input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.settings-two-factor-input.is-code {
+  width: 9em;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+
+.settings-two-factor-input::placeholder {
+  color: var(--text-dim);
+}
+
+.settings-two-factor-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  /* Phones get 16px form text (no focus zoom). */
+  .settings-two-factor-input {
+    height: 36px;
+    font-size: 16px;
+  }
+}
+
 @media (max-width: 640px) {
   .config-add-source-example.has-label {
     grid-template-columns: minmax(0, 1fr);
