@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { LIVE_CHANGED_EVENT, notifyLiveChanged } from "./useLiveServers";
 
 interface LiveState {
   /** The probe answered: Go Live is offered. */
@@ -36,14 +37,20 @@ export function useLiveServer(filePath: string, enabled: boolean) {
     setState(IDLE);
     if (!enabled) return;
     let cancelled = false;
-    request("GET", filePath)
-      .then((body) => {
-        if (cancelled) return;
-        setState({ ...IDLE, supported: body.supported === true, remote: body.remote === true, url: typeof body.url === "string" ? body.url : null });
-      })
-      .catch(() => {});
+    const probe = () => {
+      request("GET", filePath)
+        .then((body) => {
+          if (cancelled) return;
+          setState({ ...IDLE, supported: body.supported === true, remote: body.remote === true, url: typeof body.url === "string" ? body.url : null });
+        })
+        .catch(() => {});
+    };
+    probe();
+    // The top bar's manager can stop this file's server from anywhere.
+    window.addEventListener(LIVE_CHANGED_EVENT, probe);
     return () => {
       cancelled = true;
+      window.removeEventListener(LIVE_CHANGED_EVENT, probe);
     };
   }, [filePath, enabled]);
 
@@ -53,6 +60,7 @@ export function useLiveServer(filePath: string, enabled: boolean) {
       const body = await request("POST", filePath);
       const url = typeof body.url === "string" ? body.url : null;
       setState({ ...IDLE, supported: true, remote: body.remote === true, url });
+      notifyLiveChanged();
       return url;
     } catch (error) {
       setState((current) => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }));
@@ -65,6 +73,7 @@ export function useLiveServer(filePath: string, enabled: boolean) {
     try {
       await request("DELETE", filePath);
       setState((current) => ({ ...IDLE, supported: true, remote: current.remote }));
+      notifyLiveChanged();
     } catch (error) {
       setState((current) => ({ ...current, busy: false, error: error instanceof Error ? error.message : String(error) }));
     }

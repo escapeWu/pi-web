@@ -29,7 +29,21 @@ interface LiveRecord extends LiveServer {
   watcher: FSWatcher | null;
   clients: Set<http.ServerResponse>;
   heartbeat: ReturnType<typeof setInterval>;
+  startedAt: number;
   lastActivity: number;
+  /** The HTML file the preview was last started from, relative to `root` with `/`; what the manager opens. */
+  entry: string | null;
+}
+
+/** What the manager (components/LiveServersButton.tsx) knows about one running server. */
+export interface LiveServerSummary extends LiveServer {
+  entry: string | null;
+  startedAt: number;
+  lastActivity: number;
+  /** Pages listening for reloads right now. */
+  clients: number;
+  /** The latest time it stops, whatever happens: `LIVE_MAX_AGE_MS` after it started. */
+  expiresAt: number;
 }
 
 declare global {
@@ -41,6 +55,12 @@ export const LIVE_SERVER_LIMIT = 8;
 export const LIVE_EVENTS_PATH = "/__live";
 /** A server nobody has asked anything, with no page listening, is stopped after this. */
 export const LIVE_IDLE_MS = 30 * 60_000;
+/**
+ * A server is stopped this long after it started, page open or not: a tab left
+ * on a shared link keeps its reload stream connected, so idling alone never
+ * ends it.
+ */
+export const LIVE_MAX_AGE_MS = 8 * 3_600_000;
 /** Pi Web's reverse proxy tells the server where it is mounted with this header. */
 export const LIVE_PREFIX_HEADER = "x-live-prefix";
 
@@ -280,11 +300,15 @@ function close(record: LiveRecord): void {
   record.server.closeAllConnections();
 }
 
-/** Stops every server nobody has used for LIVE_IDLE_MS and has no page open on. */
-export function reapIdleLiveServers(now = Date.now()): number {
+/**
+ * Stops every server that is past LIVE_MAX_AGE_MS, or that nobody has used for
+ * LIVE_IDLE_MS and has no page open on. Returns how many it stopped.
+ */
+export function reapExpiredLiveServers(now = Date.now()): number {
   let stopped = 0;
   for (const [root, record] of registry()) {
-    if (record.clients.size === 0 && now - record.lastActivity > LIVE_IDLE_MS) {
+    const idle = record.clients.size === 0 && now - record.lastActivity > LIVE_IDLE_MS;
+    if (idle || now - record.startedAt > LIVE_MAX_AGE_MS) {
       close(record);
       registry().delete(root);
       stopped += 1;
@@ -303,17 +327,43 @@ export function findLiveServerByToken(token: string): LiveServer | null {
   return null;
 }
 
+/** Every running server, oldest first, once the expired ones are gone. */
+export function listLiveServers(now = Date.now()): LiveServerSummary[] {
+  reapExpiredLiveServers(now);
+  return [...registry().values()].map((record) => ({
+    ...publicView(record),
+    entry: record.entry,
+    startedAt: record.startedAt,
+    lastActivity: record.lastActivity,
+    clients: record.clients.size,
+    expiresAt: record.startedAt + LIVE_MAX_AGE_MS,
+  }));
+}
+
 /** The server for a folder, if one is running. */
 export async function findLiveServer(dir: string): Promise<LiveServer | null> {
   const record = registry().get(await realpath(dir));
   return record ? publicView(record) : null;
 }
 
-/** Starts a server for the folder, or returns the one already running. */
-export async function startLiveServer(dir: string): Promise<LiveServer> {
+/** `file` as the manager opens it: relative to the folder, `/`-separated; null when it is not inside. */
+function entryWithin(root: string, file: string | undefined): string | null {
+  if (!file) return null;
+  const relative = path.relative(root, file);
+  return relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative.split(path.sep).join("/") : null;
+}
+
+/**
+ * Starts a server for the folder, or returns the one already running. `entry`
+ * is the HTML file asked for: the manager opens the latest one.
+ */
+export async function startLiveServer(dir: string, entry?: string): Promise<LiveServer> {
   const root = await realpath(dir);
   const running = registry().get(root);
-  if (running) return publicView(running);
+  if (running) {
+    running.entry = entryWithin(root, entry) ?? running.entry;
+    return publicView(running);
+  }
 
   while (registry().size >= LIVE_SERVER_LIMIT) {
     const [oldestRoot, oldest] = registry().entries().next().value!;
@@ -335,13 +385,15 @@ export async function startLiveServer(dir: string): Promise<LiveServer> {
     port,
     origin: `http://localhost:${port}`,
     token: randomBytes(16).toString("base64url"),
+    startedAt: Date.now(),
     lastActivity: Date.now(),
+    entry: entryWithin(root, entry),
     server,
     watcher: null,
     clients: new Set(),
     heartbeat: setInterval(() => {
       for (const client of record.clients) client.write(": ping\n\n");
-      reapIdleLiveServers();
+      reapExpiredLiveServers();
     }, HEARTBEAT_MS),
   };
   // A live preview never keeps the process alive.
@@ -354,14 +406,25 @@ export async function startLiveServer(dir: string): Promise<LiveServer> {
   return publicView(record);
 }
 
-/** Stops the folder's server; false when none was running. */
+/**
+ * Stops the folder's server; false when none was running. A folder that has
+ * been deleted since still names its server by the path it was started under.
+ */
 export async function stopLiveServer(dir: string): Promise<boolean> {
-  const root = await realpath(dir);
+  const root = await realpath(dir).catch(() => dir);
   const record = registry().get(root);
   if (!record) return false;
   close(record);
   registry().delete(root);
   return true;
+}
+
+/** Stops every server; returns how many ran. */
+export function stopAllLiveServers(): number {
+  const records = [...registry().values()];
+  for (const record of records) close(record);
+  registry().clear();
+  return records.length;
 }
 
 /** The address of `file` (inside the server's folder) on its server. */
