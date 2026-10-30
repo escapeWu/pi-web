@@ -9,6 +9,7 @@ import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
 import ReactMarkdown from "react-markdown";
 import { useTheme } from "@/hooks/useTheme";
 import { usePrismLanguages } from "@/hooks/usePrismLanguages";
+import { useLiveServer } from "@/hooks/useLiveServer";
 import {
   DOCX_PREVIEW_MAX_BYTES,
   HTML_PREVIEW_MAX_BYTES,
@@ -1315,6 +1316,8 @@ function TextFileViewer({
   const [selectedLineRange, setSelectedLineRange] = useState<SelectedLineRange | null>(null);
   // Whole file for an HTML preview whose source view is still chunked.
   const [htmlFull, setHtmlFull] = useState<{ text?: string; error?: string } | null>(null);
+  // Go Live: the HTML file's folder served on localhost, so relative CSS / JS load.
+  const live = useLiveServer(filePath, /\.html?$/i.test(filePath));
 
   onStateChangeRef.current = onStateChange;
 
@@ -1516,6 +1519,7 @@ function TextFileViewer({
   // change, reload) refetches it; the previous page stays up meanwhile, so a
   // live change does not flash "Loading".
   const needsHtmlFull = displayMode === "preview"
+    && !live.url
     && data?.language === "html"
     && data.truncated
     && data.size <= HTML_PREVIEW_MAX_BYTES;
@@ -1572,7 +1576,7 @@ function TextFileViewer({
   // A table shows a loaded prefix too, without its cut last record; an HTML
   // preview fetches the whole file up to HTML_PREVIEW_MAX_BYTES.
   const hasPreview = isDelimitedTable || (isHtml
-    ? !!data && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES)
+    ? !!live.url || (!!data && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES))
     : isMarkdown && !data?.truncated);
   const effectiveDisplayMode = isDeletedDiff ? "diff" : displayMode;
   // A partly loaded HTML file previews whole, so Load more belongs to its source view.
@@ -1925,6 +1929,53 @@ function TextFileViewer({
             </div>
           )}
 
+          {isHtml && !isDeletedDiff && live.supported && (
+            <div className="file-viewer-mode-switch">
+              {live.url ? (
+                <>
+                  <a
+                    href={live.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="file-viewer-mode-button"
+                    title={`${t("i18n.openLiveTab")} · ${live.url}`}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 5, textDecoration: "none", color: "var(--text)" }}
+                  >
+                    <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: "#4ade80" }} />
+                    {new URL(live.url).host}
+                  </a>
+                  <button
+                    type="button"
+                    className="file-viewer-mode-button"
+                    disabled={live.busy}
+                    onClick={() => {
+                      void live.stop();
+                      if (!(data && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES))) updateDisplayMode("source");
+                    }}
+                    style={{ background: "transparent", color: "var(--text-muted)" }}
+                  >
+                    {t("i18n.stopLive")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="file-viewer-mode-button"
+                  disabled={live.busy}
+                  title={live.error ? `${t("i18n.liveFailed")}: ${live.error}` : t("i18n.goLiveHint")}
+                  onClick={() => {
+                    void live.start().then((url) => {
+                      if (url) updateDisplayMode("preview");
+                    });
+                  }}
+                  style={{ background: "transparent", color: live.error ? "#f87171" : "var(--text-muted)" }}
+                >
+                  {t("i18n.goLive")}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="file-viewer-actions">
             {(onAtMention || onMentionLines) && (
               <button
@@ -2024,6 +2075,15 @@ function TextFileViewer({
       >
         {effectiveDisplayMode === "diff" && hasGitDiff ? (
           <DiffView patch={gitDiff.patch!} />
+        ) : isHtml && effectiveDisplayMode === "preview" && live.url ? (
+          <iframe
+            key={live.url}
+            src={live.url}
+            // The page runs on its own localhost origin, apart from Pi Web's.
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"
+            style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
+            title={t("i18n.htmlPreview")}
+          />
         ) : isHtml && effectiveDisplayMode === "preview" && data?.truncated && !htmlFull?.text ? (
           <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>
             {htmlFull?.error ?? t("i18n.loading")}

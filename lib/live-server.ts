@@ -1,0 +1,324 @@
+import http from "node:http";
+import { createReadStream, watch, type FSWatcher } from "node:fs";
+import { readFile, realpath, stat } from "node:fs/promises";
+import path from "node:path";
+import { isLoopbackHost } from "./open-in-file-manager";
+
+/**
+ * "Go Live" for an HTML file: a static server on 127.0.0.1 rooted at the file's
+ * folder, so the page's relative CSS / JS / images load from a real address
+ * (`http://localhost:<port>/…`) instead of a `srcDoc` that has none. HTML
+ * responses get a small script that reloads the page when a file under the
+ * root changes.
+ */
+
+export interface LiveServer {
+  /** The served folder, symlinks resolved. */
+  root: string;
+  port: number;
+  /** `http://localhost:<port>` */
+  origin: string;
+}
+
+interface LiveRecord extends LiveServer {
+  server: http.Server;
+  watcher: FSWatcher | null;
+  clients: Set<http.ServerResponse>;
+  heartbeat: ReturnType<typeof setInterval>;
+}
+
+declare global {
+  var __piWebLiveServers: Map<string, LiveRecord> | undefined;
+}
+
+/** Oldest server is stopped when a new one would exceed this. */
+export const LIVE_SERVER_LIMIT = 8;
+export const LIVE_EVENTS_PATH = "/__live";
+
+const RELOAD_DEBOUNCE_MS = 80;
+const HEARTBEAT_MS = 25_000;
+const RELOAD_SCRIPT = `<script>(function(){try{var s=new EventSource(${JSON.stringify(LIVE_EVENTS_PATH)});s.onmessage=function(){location.reload()}}catch(e){}})()</script>`;
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".cjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
+  ".bmp": "image/bmp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".pdf": "application/pdf",
+  ".wasm": "application/wasm",
+};
+
+export function liveContentType(file: string): string {
+  return MIME_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+}
+
+/** Puts the reload script before `</body>`, or at the end without one. */
+export function injectReloadScript(html: string): string {
+  const closing = html.search(/<\/body\s*>(?![\s\S]*<\/body\s*>)/i);
+  return closing === -1
+    ? html + RELOAD_SCRIPT
+    : html.slice(0, closing) + RELOAD_SCRIPT + html.slice(closing);
+}
+
+/** The folder a request path names, or null for anything that could leave the root. */
+export function resolveLiveTarget(root: string, requestPath: string): string | null {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(requestPath);
+  } catch {
+    return null;
+  }
+  if (decoded.includes("\0") || decoded.includes("\\")) return null;
+  const segments = decoded.split("/").filter(Boolean);
+  // Dot segments climb out; dot files (.git, .env) are not part of a site.
+  if (segments.some((segment) => segment.startsWith("."))) return null;
+  return path.join(root, ...segments);
+}
+
+function isInside(root: string, target: string): boolean {
+  const relative = path.relative(root, target);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+function reply(res: http.ServerResponse, status: number, message: string): void {
+  res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(message);
+}
+
+function parseRange(header: string, size: number): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  let start: number;
+  let end: number;
+  if (!match[1]) {
+    start = Math.max(0, size - Number(match[2]));
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  }
+  return start <= end && start < size ? { start, end } : null;
+}
+
+async function serveFile(
+  record: LiveRecord,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  requestPath: string,
+): Promise<void> {
+  const joined = resolveLiveTarget(record.root, requestPath);
+  if (!joined) return reply(res, 404, "Not found");
+
+  let target: string;
+  let info;
+  try {
+    target = await realpath(joined);
+    info = await stat(target);
+    if (info.isDirectory()) {
+      target = await realpath(path.join(target, "index.html"));
+      info = await stat(target);
+    }
+  } catch {
+    return reply(res, 404, "Not found");
+  }
+  // A link inside the folder that leads out of it is not served.
+  if (!info.isFile() || !isInside(record.root, target)) return reply(res, 404, "Not found");
+
+  const type = liveContentType(target);
+  const headers: http.OutgoingHttpHeaders = { "Content-Type": type, "Cache-Control": "no-store" };
+
+  if (type.startsWith("text/html")) {
+    const body = Buffer.from(injectReloadScript(await readFile(target, "utf8")), "utf8");
+    res.writeHead(200, { ...headers, "Content-Length": body.length });
+    res.end(req.method === "HEAD" ? undefined : body);
+    return;
+  }
+
+  headers["Accept-Ranges"] = "bytes";
+  const rangeHeader = req.headers.range;
+  const range = rangeHeader ? parseRange(rangeHeader, info.size) : null;
+  if (rangeHeader && !range) {
+    res.writeHead(416, { "Content-Range": `bytes */${info.size}` });
+    res.end();
+    return;
+  }
+  if (range) {
+    res.writeHead(206, {
+      ...headers,
+      "Content-Range": `bytes ${range.start}-${range.end}/${info.size}`,
+      "Content-Length": range.end - range.start + 1,
+    });
+  } else {
+    res.writeHead(200, { ...headers, "Content-Length": info.size });
+  }
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(target, range ?? undefined);
+  stream.on("error", () => res.destroy());
+  res.on("close", () => stream.destroy());
+  stream.pipe(res);
+}
+
+function handleRequest(record: LiveRecord, req: http.IncomingMessage, res: http.ServerResponse): void {
+  // A page on another site can aim a rebound hostname at this port; only the
+  // loopback names the browser was given are answered.
+  if (!isLoopbackHost(req.headers.host)) return reply(res, 403, "Forbidden");
+  if (req.method !== "GET" && req.method !== "HEAD") return reply(res, 405, "Method not allowed");
+
+  let pathname: string;
+  try {
+    pathname = new URL(req.url ?? "/", record.origin).pathname;
+  } catch {
+    return reply(res, 400, "Bad request");
+  }
+
+  if (pathname === LIVE_EVENTS_PATH) {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+    });
+    res.write(": connected\n\n");
+    record.clients.add(res);
+    res.on("close", () => record.clients.delete(res));
+    return;
+  }
+
+  serveFile(record, req, res, pathname).catch(() => {
+    if (!res.headersSent) reply(res, 500, "Server error");
+    else res.destroy();
+  });
+}
+
+function startWatcher(record: LiveRecord): FSWatcher | null {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const onChange = (_event: string, name: string | Buffer | null) => {
+    const changed = name?.toString() ?? "";
+    if (changed.split(/[\\/]/).some((segment) => segment === "node_modules" || segment === ".git")) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      for (const client of record.clients) client.write("data: reload\n\n");
+    }, RELOAD_DEBOUNCE_MS);
+  };
+  try {
+    return watch(record.root, { recursive: true }, onChange).on("error", () => {});
+  } catch {
+    // Recursive watching is missing on some Linux Node builds: the top folder only.
+    try {
+      return watch(record.root, onChange).on("error", () => {});
+    } catch {
+      return null;
+    }
+  }
+}
+
+function registry(): Map<string, LiveRecord> {
+  if (!globalThis.__piWebLiveServers) globalThis.__piWebLiveServers = new Map();
+  return globalThis.__piWebLiveServers;
+}
+
+function publicView(record: LiveRecord): LiveServer {
+  return { root: record.root, port: record.port, origin: record.origin };
+}
+
+function close(record: LiveRecord): void {
+  clearInterval(record.heartbeat);
+  record.watcher?.close();
+  for (const client of record.clients) client.end();
+  record.clients.clear();
+  record.server.close();
+  record.server.closeAllConnections();
+}
+
+/** The server for a folder, if one is running. */
+export async function findLiveServer(dir: string): Promise<LiveServer | null> {
+  const record = registry().get(await realpath(dir));
+  return record ? publicView(record) : null;
+}
+
+/** Starts a server for the folder, or returns the one already running. */
+export async function startLiveServer(dir: string): Promise<LiveServer> {
+  const root = await realpath(dir);
+  const running = registry().get(root);
+  if (running) return publicView(running);
+
+  while (registry().size >= LIVE_SERVER_LIMIT) {
+    const [oldestRoot, oldest] = registry().entries().next().value!;
+    close(oldest);
+    registry().delete(oldestRoot);
+  }
+
+  const server = http.createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  const { port } = server.address() as { port: number };
+  const record: LiveRecord = {
+    root,
+    port,
+    origin: `http://localhost:${port}`,
+    server,
+    watcher: null,
+    clients: new Set(),
+    heartbeat: setInterval(() => {
+      for (const client of record.clients) client.write(": ping\n\n");
+    }, HEARTBEAT_MS),
+  };
+  // A live preview never keeps the process alive.
+  server.unref();
+  record.heartbeat.unref();
+  server.on("request", (req, res) => handleRequest(record, req, res));
+  server.on("error", () => {});
+  record.watcher = startWatcher(record);
+  registry().set(root, record);
+  return publicView(record);
+}
+
+/** Stops the folder's server; false when none was running. */
+export async function stopLiveServer(dir: string): Promise<boolean> {
+  const root = await realpath(dir);
+  const record = registry().get(root);
+  if (!record) return false;
+  close(record);
+  registry().delete(root);
+  return true;
+}
+
+/** The address of `file` (inside the server's folder) on its server. */
+export function liveFileUrl(server: LiveServer, file: string): string {
+  const relative = path.relative(server.root, file).split(path.sep).map(encodeURIComponent).join("/");
+  return `${server.origin}/${relative}`;
+}
