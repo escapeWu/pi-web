@@ -7,6 +7,7 @@ import {
   resolveSessionIdleTimeoutMs,
 } from "@/lib/rpc-manager";
 import { getSessionUiStateRevision } from "@/lib/session-ui-state";
+import { getSessionIdsWithUnsettledSubagentRuns } from "@/lib/subagent-runtime";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,8 @@ const IDLE_TIMEOUT_MS = resolveSessionIdleTimeoutMs();
 // GET /api/agent/running - Lightweight snapshot for visible-tab polling.
 // sessionUiStateRevision (null when unreadable) tells the sidebar its pins and
 // archive changed elsewhere; it costs one stat while the file is unchanged.
+// subagentsActiveSessionIds: sessions whose subagents can still start a run
+// there, so the sidebar announces their completion only after the last one.
 export async function GET() {
   return NextResponse.json(
     {
@@ -24,6 +27,7 @@ export async function GET() {
       runningSessionIds: getRunningRpcSessionIds(),
       awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
       completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
+      subagentsActiveSessionIds: getSessionIdsWithUnsettledSubagentRuns(),
       sessionUiStateRevision: getSessionUiStateRevision(),
       idleTimeoutMs: IDLE_TIMEOUT_MS,
     },
