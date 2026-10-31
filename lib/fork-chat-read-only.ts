@@ -10,11 +10,18 @@ import { PRESET_READ_ONLY } from "./tool-presets";
 //
 // - Activation: `filterForkChatActiveTools()` narrows the loadout to the
 //   read-only coding tools, `memory` (whose read actions are all it may call),
-//   and whatever a tool declares `annotations.readOnlyHint: true`.
+//   the dispatchers `codemode` and `tool_search`, and whatever a tool declares
+//   `annotations.readOnlyHint: true`.
 // - Every call: `createForkChatReadOnlyPolicyExtension()` re-checks, because an
 //   extension registering later, a branch restore or a `set_tools` command can
 //   put a tool back in the loadout. It reads the arguments too, so `memory`'s
 //   write actions are refused while its reads go through.
+//
+// `codemode` and `tool_search` only dispatch: a script reaches tools through
+// nested calls, which pass through the same `tool_call` check, so `tools.bash()`
+// or an MCP tool without `readOnlyHint` is refused inside a script as it is
+// outside one. Without them a fork that was allowed MCP could never call it,
+// since every MCP server is exposed through Code mode.
 
 export const FORK_CHAT_READ_ONLY_POLICY_EXTENSION_NAME = "pi-web-fork-chat-read-only";
 
@@ -29,6 +36,13 @@ export const FORK_CHAT_READ_ONLY_ACTIONS: Readonly<Record<string, readonly strin
   memory: ["status", "list", "read", "index", "search"],
 };
 
+/**
+ * Tools that run no capability of their own: `codemode` runs a sandboxed script whose tool calls
+ * are re-checked one by one, and `tool_search` looks tools up. Each tool they reach is judged by
+ * the rules below at the moment it is called.
+ */
+export const FORK_CHAT_DISPATCH_TOOL_NAMES: ReadonlySet<string> = new Set(["codemode", "tool_search"]);
+
 export interface ForkChatToolLike {
   name: string;
   annotations?: { readOnlyHint?: boolean } | null;
@@ -36,7 +50,7 @@ export interface ForkChatToolLike {
 
 /** The tool may be in a fork's loadout: a read-only coding tool, a listed read action tool, or one that declares itself read-only. */
 export function isForkChatToolAllowed(tool: ForkChatToolLike | undefined, name: string): boolean {
-  if (READ_ONLY_TOOL_NAMES.has(name) || name in FORK_CHAT_READ_ONLY_ACTIONS) return true;
+  if (READ_ONLY_TOOL_NAMES.has(name) || FORK_CHAT_DISPATCH_TOOL_NAMES.has(name) || name in FORK_CHAT_READ_ONLY_ACTIONS) return true;
   return tool?.annotations?.readOnlyHint === true;
 }
 
@@ -59,7 +73,7 @@ function actionOf(input: unknown): string | undefined {
 }
 
 export function forkChatWriteBlockReason(toolName: string): string {
-  return `This is a fork chat session and it is read-only: "${toolName}" is not one of the read-only tools (read, grep, find, ls), so the call was blocked. Ask in the main session to make changes.`;
+  return `This is a fork chat session and it is read-only: "${toolName}" is not one of the read-only tools (read, grep, find, ls) and is not marked read-only by its server, so the call was blocked. Ask in the main session to make changes.`;
 }
 
 /** Why a call is refused, or undefined when it may run. */
@@ -68,7 +82,7 @@ export function forkChatBlockReason(
   toolName: string,
   input: unknown,
 ): string | undefined {
-  if (READ_ONLY_TOOL_NAMES.has(toolName)) return undefined;
+  if (READ_ONLY_TOOL_NAMES.has(toolName) || FORK_CHAT_DISPATCH_TOOL_NAMES.has(toolName)) return undefined;
   const actions = FORK_CHAT_READ_ONLY_ACTIONS[toolName];
   if (actions) {
     const action = actionOf(input);
