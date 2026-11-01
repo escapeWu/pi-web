@@ -8,9 +8,17 @@ export const SIDEBAR_MAX_WIDTH = 480;
 export const RIGHT_PANEL_FALLBACK_WIDTH = 560;
 export const RIGHT_PANEL_MIN_WIDTH = 300;
 export const RIGHT_PANEL_MAX_WIDTH = 1200;
+/**
+ * A dragged file panel may grow to this share of the window: a wide preview
+ * (a diagram, a table, an HTML file) is worth more than keeping the chat at
+ * its own minimum width, which used to stop the panel at about half of it.
+ */
+export const RIGHT_PANEL_MAX_VIEWPORT_RATIO = 0.7;
 
 const COMPACT_CHAT_MIN_WIDTH = 320;
 const DESKTOP_CHAT_MIN_WIDTH = 420;
+/** A sliver of chat stays, so a wide file panel never pushes the split past the window. */
+const RIGHT_PANEL_MIN_CHAT_WIDTH = 120;
 
 export function clampPanelWidth(width: number, minWidth: number, maxWidth: number): number {
   const finiteWidth = Number.isFinite(width) ? width : minWidth;
@@ -45,8 +53,10 @@ export function getRightPanelMaxWidth(options: {
   if (viewportWidth < SPLIT_PANEL_MIN_WIDTH) return RIGHT_PANEL_MAX_WIDTH;
 
   const visibleSidebarWidth = sidebarOpen ? sidebarWidth : 0;
-  return Math.min(
-    RIGHT_PANEL_MAX_WIDTH,
-    viewportWidth - DESKTOP_CHAT_MIN_WIDTH - visibleSidebarWidth,
+  const ratioMax = Math.round(viewportWidth * RIGHT_PANEL_MAX_VIEWPORT_RATIO);
+  const roomMax = viewportWidth - visibleSidebarWidth - RIGHT_PANEL_MIN_CHAT_WIDTH;
+  return Math.max(
+    RIGHT_PANEL_MIN_WIDTH,
+    Math.min(RIGHT_PANEL_MAX_WIDTH, ratioMax, roomMax),
   );
 }
