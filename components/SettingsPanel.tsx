@@ -15,6 +15,7 @@ import {
 } from "@/hooks/useChatAppearance";
 import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement";
+import { setFilePanelSide, useFilePanelSide } from "@/hooks/useWorkspaceLayout";
 import { APP_ICON_IDS, APP_ICON_LABELS, appIconFiles, type AppIconId } from "@/lib/app-icon";
 import { sendAgentCommand } from "@/lib/agent-client";
 import type { ProjectTrustStatus, ToolSettingsResponse, UploadSettingsResponse } from "@/lib/api-types";
@@ -84,6 +85,7 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
   const enterSendMode = useEnterSendMode();
   const filesPlacement = useFilesPlacement();
+  const filePanelSide = useFilePanelSide();
   const [shellSettings, setShellSettings] = useState<ToolSettingsResponse | null>(null);
   const [shellSaving, setShellSaving] = useState(false);
   const [shellError, setShellError] = useState<string | null>(null);
@@ -603,6 +605,38 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           </div>
         </div>
         <p id="settings-files-placement-description" className="settings-general-description">{t("settings.filesPlacementDescription")}</p>
+      </section>
+
+      <section className="settings-general-section">
+        <h3 className="settings-general-heading">{t("settings.layout")}</h3>
+        <div className="settings-chat-options">
+          <div
+            className="settings-chat-option settings-chat-switch-option"
+            role="radiogroup"
+            aria-label={t("settings.filePanelSide")}
+            aria-describedby="settings-file-panel-side-description"
+          >
+            <span>{t("settings.filePanelSide")}</span>
+            <div className="settings-send-mode-options">
+              {(["left", "right"] as const).map((side) => (
+                <label key={side} className="settings-send-mode-option">
+                  <input
+                    type="radio"
+                    name="file-panel-side"
+                    value={side}
+                    checked={filePanelSide === side}
+                    onChange={() => setFilePanelSide(side)}
+                    className="sr-only"
+                  />
+                  <span className="settings-send-mode-label">
+                    {t(side === "left" ? "settings.filePanelSideLeft" : "settings.filePanelSideRight")}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+        <p id="settings-file-panel-side-description" className="settings-general-description">{t("settings.filePanelSideDescription")}</p>
       </section>
 
       <section className="settings-general-section">

@@ -2829,6 +2829,43 @@ span.token.table {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
 }
+.file-panel-expand-button.file-panel-leading-button {
+  border-left: none;
+  border-right: 1px solid var(--border);
+}
+
+/* Wide split layout (hooks/useWorkspaceLayout.ts): the file panel on the
+   chat's left, and the chat collapsed so the panel fills the space beside the
+   sidebar. Narrower screens overlay the panel and ignore both. */
+@media (min-width: 960px) {
+  .app-layout.layout-panel-left .app-chat-column {
+    order: 3;
+  }
+  .app-layout.layout-panel-left .right-panel-resize-handle {
+    order: 2;
+  }
+  .app-layout.layout-panel-left .right-panel-container {
+    order: 1;
+    border-left: none !important;
+  }
+  .app-layout.layout-panel-left:not(.layout-chat-collapsed) .right-panel-container.right-panel-open:not(.right-panel-full-width) {
+    border-right: 1px solid var(--border);
+  }
+  .app-layout.layout-chat-collapsed .app-chat-column,
+  .app-layout.layout-chat-collapsed .right-panel-resize-handle {
+    display: none;
+  }
+  .app-layout.layout-chat-collapsed .right-panel-container.right-panel-open {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    border-left: none !important;
+  }
+  .app-layout.layout-chat-collapsed .right-panel-container.right-panel-open > * {
+    width: 100%;
+    min-width: 0;
+  }
+}
 
 /* Mobile sidebar: slide in/out as overlay */
 @media (max-width: 640px) {

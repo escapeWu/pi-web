@@ -28,6 +28,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile, useIsNarrowMobile } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
+import { setChatCollapsedPreference, useChatCollapsedPreference, useFilePanelSide, useIsWideLayout } from "@/hooks/useWorkspaceLayout";
 import { useAudio } from "@/hooks/useAudio";
 import { copyText } from "@/lib/clipboard";
 import { sendAgentCommand } from "@/lib/agent-client";
@@ -255,6 +256,21 @@ export function AppShell() {
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelExpanded, setRightPanelExpanded] = useState(false);
   const rightPanelFullWidth = rightPanelOpen && rightPanelExpanded && !isMobile;
+  // The wide split's layout (Settings › General › Layout): the file panel's
+  // side, and the chat collapsed so the panel fills the space beside the
+  // sidebar. Closing the panel brings the chat back.
+  const filePanelSide = useFilePanelSide();
+  const isWideLayout = useIsWideLayout();
+  const chatCollapsedPreference = useChatCollapsedPreference();
+  const chatCollapsed = chatCollapsedPreference && rightPanelOpen && isWideLayout && !rightPanelFullWidth;
+  // Closing the panel ends the collapsed view for good: the next file opened
+  // does not hide the chat again. Only a close counts, not the closed panel a
+  // page starts with before its saved tabs are restored.
+  const rightPanelWasOpenRef = useRef(rightPanelOpen);
+  useEffect(() => {
+    if (rightPanelWasOpenRef.current && !rightPanelOpen) setChatCollapsedPreference(false);
+    rightPanelWasOpenRef.current = rightPanelOpen;
+  }, [rightPanelOpen]);
   useEffect(() => {
     if (!rightPanelOpen || isMobile) setRightPanelExpanded(false);
   }, [rightPanelOpen, isMobile]);
@@ -312,7 +328,7 @@ export function AppShell() {
     defaultWidth: RIGHT_PANEL_FALLBACK_WIDTH,
     getDefaultWidth: getResponsiveRightPanelWidth,
     getMaxWidth: getResponsiveRightPanelMaxWidth,
-    growthDirection: "left",
+    growthDirection: filePanelSide === "left" ? "right" : "left",
     maxWidth: RIGHT_PANEL_MAX_WIDTH,
     minWidth: RIGHT_PANEL_MIN_WIDTH,
     storageKey: "pi-right-panel-width",
@@ -2425,7 +2441,7 @@ export function AppShell() {
         }
       }
     `}</style>
-    <div style={{
+    <div className={`app-layout${filePanelSide === "left" ? " layout-panel-left" : ""}${chatCollapsed ? " layout-chat-collapsed" : ""}`} style={{
       display: "flex",
       width: "100%",
       height: "var(--app-viewport-height, 100dvh)",
@@ -2481,7 +2497,7 @@ export function AppShell() {
       )}
 
       {/* Center: chat */}
-      <div inert={rightPanelFullWidth} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+      <div className="app-chat-column" inert={rightPanelFullWidth || chatCollapsed} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
         {/* Top bar with sidebar toggle */}
         <div ref={topBarRef} style={{ flexShrink: 0, background: "var(--bg-panel)" }}>
         <div style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "1px solid var(--border)", height: "calc(36px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
@@ -2994,6 +3010,22 @@ export function AppShell() {
           background: "var(--bg-panel)",
           borderBottom: "1px solid var(--border)",
         }}>
+          {chatCollapsed && (
+            // The chat's top bar, which holds this toggle, is gone while the chat is collapsed.
+            <button
+              type="button"
+              className="file-panel-expand-button file-panel-leading-button"
+              onClick={handleSidebarToggle}
+              aria-controls="session-sidebar"
+              aria-expanded={sidebarOpen}
+              title={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
+              aria-label={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
+              </svg>
+            </button>
+          )}
           <div style={{ flex: 1, overflow: "hidden" }}>
             <TabBar
               tabs={panelTabs}
@@ -3002,6 +3034,21 @@ export function AppShell() {
               onCloseTab={handleCloseFileTab}
             />
           </div>
+          {isWideLayout && !rightPanelFullWidth && (
+            <button
+              type="button"
+              className="file-panel-expand-button"
+              onClick={() => setChatCollapsedPreference(!chatCollapsed)}
+              aria-pressed={chatCollapsed}
+              title={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
+              aria-label={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                {!chatCollapsed && <line x1="3" y1="3" x2="21" y2="21" />}
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             className="file-panel-expand-button"
