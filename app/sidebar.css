@@ -1027,6 +1027,11 @@ html.dark .session-tree-meta.is-warm {
 }
 
 .sidebar-tab.is-selected,
+/* Hide sidebar, the row's last cell when AppShell asks for it: closes its own left side like New. */
+.sidebar-hide-toggle {
+  border-left: 1px solid var(--border);
+}
+
 .sidebar-search-toggle.is-active {
   border-top-color: var(--accent);
   background: var(--bg-selected);

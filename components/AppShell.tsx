@@ -265,7 +265,8 @@ export function AppShell() {
   const chatCollapsed = chatCollapseRequested && rightPanelOpen && isWideLayout && !rightPanelFullWidth;
   // Panel on the chat's left (wide split only): its controls mirror the right-hand layout. The
   // panel's bar leads with the sidebar toggle, its controls sit on the screen-edge side, and the
-  // chat's top bar leads with the panel's toggle, next to the panel it opens.
+  // chat's top bar leads with the panel's toggle, next to the panel it opens. The sidebar's Hide
+  // then sits on the sidebar's own toolbar; only Show, with the sidebar gone, is in the panel's bar.
   const panelLeft = filePanelSide === "left" && isWideLayout;
   const panelBarLeadsWithSidebar = rightPanelOpen && !rightPanelFullWidth && isWideLayout && (chatCollapsed || panelLeft);
   // Closing the panel ends the collapsed view: the next file opened does not hide the chat again.
@@ -1656,6 +1657,7 @@ export function AppShell() {
         initialSessionId={initialSessionId}
         initialSessionLinked={initialLinkedSessionId !== null}
         skipInitialProjectSelection={initialNavigation.requestedCwd !== null}
+        onHide={panelBarLeadsWithSidebar && sidebarOpen ? handleSidebarToggle : undefined}
         onInitialRestoreDone={handleInitialRestoreDone}
         refreshKey={refreshKey}
         onSessionDeleted={handleSessionDeleted}
@@ -3023,9 +3025,10 @@ export function AppShell() {
           background: "var(--bg-panel)",
           borderBottom: "1px solid var(--border)",
         }}>
-          {panelBarLeadsWithSidebar && (
+          {panelBarLeadsWithSidebar && !sidebarOpen && (
             // The chat's top bar normally holds this toggle: it is gone while the chat is collapsed,
-            // and with the panel on the left the sidebar's edge is this bar's.
+            // and with the panel on the left the sidebar's edge is this bar's. While the sidebar is
+            // open its own toolbar carries Hide, so this is only Show.
             <button
               type="button"
               className="file-panel-expand-button file-panel-leading-button"

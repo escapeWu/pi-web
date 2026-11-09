@@ -34,6 +34,11 @@ function SidebarIcon({ size = 13, className, label, strokeWidth = 2, children }:
   );
 }
 
+/** The sidebar's own toggle: a window with its left pane marked. */
+export function PanelLeftIcon(props: SidebarIconProps) {
+  return <SidebarIcon {...props}><rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" /></SidebarIcon>;
+}
+
 export function PlusIcon(props: SidebarIconProps) {
   return <SidebarIcon {...props}><path d="M12 5v14M5 12h14" /></SidebarIcon>;
 }

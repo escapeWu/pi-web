@@ -113,6 +113,7 @@ import {
   PinOffIcon,
   PlusIcon,
   RefreshIcon,
+  PanelLeftIcon,
   RestoreIcon,
   SearchIcon,
   TerminalIcon,
@@ -214,6 +215,8 @@ interface Props {
   /** `initialSessionId` is the URL's `?session=`: a toast says so when it is gone. */
   initialSessionLinked?: boolean;
   skipInitialProjectSelection?: boolean;
+  /** Puts a Hide sidebar cell at the end of the toolbar row, for a layout whose chat bar (the toggle's usual place) is not beside the sidebar. */
+  onHide?: () => void;
   onInitialRestoreDone?: () => void;
   refreshKey?: number;
   onSessionDeleted?: (sessionId: string) => void;
@@ -504,7 +507,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
   return { kind: "rect", rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, align };
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, onRunningSessionIdsChange, onSessionsChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onHide, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onBackgroundTaskDone, onRunningSessionIdsChange, onSessionsChange }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
@@ -2716,7 +2719,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const fitHeader = useHeaderFit(headerRef, (stacked
     ? ["below", t("sidebar.new")]
     : ["tabs", t("sidebar.tabSessions"), t("sidebar.tabFiles"), t("sidebar.new"), explorerCwd && changesCount > 0 ? changesCount : "", sidebarTab]
-  ).join("\n"));
+  ).concat(onHide ? ["hide"] : []).join("\n"));
   const archivedCount = model.archivedCount;
 
   // The files' keys: below the sessions in the files section's header row,
@@ -2925,6 +2928,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         >
           <SearchIcon size={16} />
         </button>
+        {onHide && (
+          <button
+            type="button"
+            className="sidebar-search-toggle sidebar-hide-toggle"
+            onClick={onHide}
+            aria-controls="session-sidebar"
+            aria-expanded
+            title={t("sidebar.hide")}
+            aria-label={t("sidebar.hide")}
+          >
+            <PanelLeftIcon size={16} />
+          </button>
+        )}
       </div>
 
       {/* Sessions: every project's sessions, or the archive. A tab's panel,
