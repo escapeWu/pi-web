@@ -28,14 +28,15 @@ import {
   replaceUploadFile,
   validateUploadFileNames,
 } from "@/lib/file-upload";
-import { parseFormDataWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
+import { parseFormDataWithinLimit, parseJsonWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
+import { parseTextSaveBody, readEditableText, saveEditedText, TEXT_SAVE_MAX_REQUEST_BYTES } from "@/lib/text-edit";
 import { filePathFromApiSegments, samePath } from "@/lib/paths";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { readTextPreviewChunk } from "@/lib/text-preview";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
 
-const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch"] as const;
+const FILE_REQUEST_TYPES = ["list", "read", "download", "meta", "preview", "watch", "edit"] as const;
 type FileRequestType = typeof FILE_REQUEST_TYPES[number];
 const FILE_REQUEST_TYPE_SET = new Set<string>(FILE_REQUEST_TYPES);
 const MAX_UPLOAD_TOTAL_BYTES = 100 * 1024 * 1024;
@@ -145,6 +146,48 @@ async function allowLinkedDirectory(
   return NextResponse.json({ path: approval.target });
 }
 
+// The editor's save: an existing regular file inside the allowed roots (a
+// session reference, which lets a chat link read a file elsewhere, never
+// authorizes a write), replaced whole once its version still matches.
+async function saveTextFile(request: NextRequest, segments: string[]): Promise<NextResponse> {
+  if (!hasJsonContentType(request)) {
+    return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+  }
+  const filePath = filePathFromApiSegments(segments);
+  if (hasParentDirectorySegment(filePath)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+  const allowedRoots = await getAllowedFileRoots();
+  if (!isFilePathAllowed(filePath, allowedRoots) || !isExistingFilePathAllowed(filePath, allowedRoots)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+  let body: unknown;
+  try {
+    body = await parseJsonWithinLimit(request, TEXT_SAVE_MAX_REQUEST_BYTES);
+  } catch (error) {
+    if (error instanceof RequestBodyTooLargeError) {
+      return NextResponse.json({ error: "File too large to save" }, { status: 413 });
+    }
+    throw error;
+  }
+  const save = parseTextSaveBody(body);
+  if (!save) {
+    return NextResponse.json({ error: "Body must be { content: string, baseVersion: string | null }" }, { status: 400 });
+  }
+  // The write goes to the file the link resolves to, the one authorized above.
+  let realPath: string;
+  try {
+    realPath = fs.realpathSync(filePath);
+  } catch {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+  const result = saveEditedText(realPath, save.content, save.baseVersion);
+  if (!result.ok) {
+    return NextResponse.json({ error: result.error, reason: result.reason, version: result.version }, { status: result.status });
+  }
+  return NextResponse.json({ size: result.size, mtime: result.mtime, version: result.version });
+}
+
 function parseUploadFileNames(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return null;
   return value;
@@ -162,6 +205,7 @@ export async function POST(
     const { path: segments } = await params;
     const type = request.nextUrl.searchParams.get("type") ?? "upload";
     if (type === "allow-link") return allowLinkedDirectory(request, segments);
+    if (type === "save") return saveTextFile(request, segments);
 
     const uploadDirectory = await getUploadDirectory(segments);
     if ("response" in uploadDirectory) return uploadDirectory.response;
@@ -532,6 +576,24 @@ export async function GET(
       const chunk = readTextPreviewChunk(filePath, stat.size, offset);
       const language = getLanguage(filePath);
       return NextResponse.json({ ...chunk, language, size: stat.size, mtime: stat.mtime.toISOString() });
+    }
+
+    if (type === "edit") {
+      // Editing is for files of the open projects; a session reference only reads.
+      if (!allowedByRoot) {
+        return NextResponse.json({ error: "Only files inside the project folders can be edited" }, { status: 403 });
+      }
+      if (!stat?.isFile()) {
+        return NextResponse.json({ error: "Not a file" }, { status: 400 });
+      }
+      const editable = readEditableText(filePath);
+      if (!editable.ok) {
+        return NextResponse.json({ error: editable.error, reason: editable.reason }, { status: editable.status });
+      }
+      return NextResponse.json(
+        { content: editable.content, size: editable.size, mtime: editable.mtime, version: editable.version },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }
 
     if (type === "download") {

@@ -16,13 +16,32 @@ function declaredContentLength(request: Request): number | null {
  * bounds chunked requests too, where Content-Length is unavailable or false.
  */
 export async function parseFormDataWithinLimit(request: Request, maxBytes: number): Promise<FormData> {
+  const chunks = await readBodyWithinLimit(request, maxBytes);
+  if (!chunks) return request.formData();
+  const contentType = request.headers.get("content-type");
+  const headers = contentType ? { "content-type": contentType } : undefined;
+  return new Response(new Blob(chunks), { headers }).formData();
+}
+
+/** A JSON body read under the same bound; null when it is not JSON. */
+export async function parseJsonWithinLimit(request: Request, maxBytes: number): Promise<unknown> {
+  const chunks = await readBodyWithinLimit(request, maxBytes);
+  if (!chunks) return null;
+  try {
+    return JSON.parse(await new Blob(chunks).text());
+  } catch {
+    return null;
+  }
+}
+
+async function readBodyWithinLimit(request: Request, maxBytes: number): Promise<BlobPart[] | null> {
   const declared = declaredContentLength(request);
   if (declared !== null && declared > maxBytes) {
     throw new RequestBodyTooLargeError();
   }
 
   const reader = request.body?.getReader();
-  if (!reader) return request.formData();
+  if (!reader) return null;
 
   const chunks: BlobPart[] = [];
   let size = 0;
@@ -42,8 +61,5 @@ export async function parseFormDataWithinLimit(request: Request, maxBytes: numbe
   } finally {
     reader.releaseLock();
   }
-
-  const contentType = request.headers.get("content-type");
-  const headers = contentType ? { "content-type": contentType } : undefined;
-  return new Response(new Blob(chunks), { headers }).formData();
+  return chunks;
 }

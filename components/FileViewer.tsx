@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback, useMemo, type CSSProperties, type MouseEvent } from "react";
+import dynamic from "next/dynamic";
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
 import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
@@ -37,6 +38,7 @@ import { findTextOffsets, findTextRange } from "@/lib/text-anchor";
 import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffGap, type UnifiedDiffLine } from "@/lib/patch";
 import type { GitFileDiffResponse } from "@/lib/git-types";
 import { useI18n } from "@/hooks/useI18n";
+import { deleteFileEditDraft, getFileEditDraft, setFileEditDraft } from "@/lib/file-edit-drafts";
 import {
   resolveInitialFileDisplayMode,
   type FileViewerDisplayMode as DisplayMode,
@@ -80,9 +82,35 @@ interface FileData {
   truncated: boolean;
   // A NUL in the first bytes (lib/text-preview.ts): no text view, only the download.
   binary?: boolean;
+  /** With size, the file's version on disk (lib/file-version.ts). */
+  mtime?: string;
 }
 
 const SOURCE_HIGHLIGHT_MAX_LINES = 1_000;
+
+function EditorChunkLoading() {
+  const { t } = useI18n();
+  return (
+    <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
+      {t("i18n.loading")}
+    </div>
+  );
+}
+
+// Monaco (VS Code's editor) loads only once a file is put into edit mode.
+const MonacoFileEditor = dynamic(() => import("./MonacoFileEditor"), {
+  ssr: false,
+  loading: () => <EditorChunkLoading />,
+});
+
+/** The editor's state for the file this viewer shows. */
+interface EditSession {
+  filePath: string;
+  /** The text the editor (re)starts from. */
+  initial: string;
+  /** Bumped to start the editor again from `initial` (reloaded from disk). */
+  revision: number;
+}
 const DISPLAY_MODE_LABELS: Record<DisplayMode, string> = {
   source: "Source",
   preview: "Preview",
@@ -331,7 +359,7 @@ function SourceCodeRenderer({ rows, stylesheet, useInlineStyles, wrapLines }: So
 
 function getFileApiUrl(
   filePath: string,
-  type: "read" | "download" | "meta" | "preview" | "watch",
+  type: "read" | "download" | "meta" | "preview" | "watch" | "edit" | "save",
   sourceSessionId?: string | null,
   params: Record<string, string | number | undefined> = {},
 ): string {
@@ -1498,6 +1526,137 @@ function TextFileViewer({
     void fetchGitDiff(filePath);
   }, [fetchGitDiff, filePath, gitRefreshKey]);
 
+  // Edit mode: the whole file in Monaco, saved back whole (`type=edit` /
+  // `type=save`). A draft outlives this viewer (lib/file-edit-drafts.ts), so a
+  // tab switch brings the editor back as it was left.
+  const [edit, setEdit] = useState<EditSession | null>(() => {
+    const draft = getFileEditDraft(filePath);
+    return draft ? { filePath, initial: draft.content, revision: 0 } : null;
+  });
+  const editing = edit?.filePath === filePath;
+  const [editDirty, setEditDirty] = useState(() => {
+    const draft = getFileEditDraft(filePath);
+    return !!draft && draft.content !== draft.baseContent;
+  });
+  const [editBusy, setEditBusy] = useState<"opening" | "saving" | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  // The file on disk is not the one the editor started from: seen by the watch
+  // (`diskChanged`) or refused by a save (`saveConflict`).
+  const [diskChanged, setDiskChanged] = useState(false);
+  const [saveConflict, setSaveConflict] = useState(false);
+  const editContentRef = useRef(getFileEditDraft(filePath)?.content ?? "");
+  const editBaseRef = useRef(getFileEditDraft(filePath)?.baseContent ?? "");
+  const editVersionRef = useRef<string | null>(getFileEditDraft(filePath)?.version ?? null);
+  const editingRef = useRef(editing);
+  const editDirtyRef = useRef(editDirty);
+  const savingRef = useRef(false);
+  editingRef.current = editing;
+  editDirtyRef.current = editDirty;
+
+  const storeDraft = useCallback(() => {
+    setFileEditDraft(filePath, {
+      content: editContentRef.current,
+      baseContent: editBaseRef.current,
+      version: editVersionRef.current,
+    });
+  }, [filePath]);
+
+  const openEditorFromDisk = useCallback(async () => {
+    setEditBusy("opening");
+    setEditError(null);
+    try {
+      const response = await fetch(getFileApiUrl(filePath, "edit", sourceSessionId));
+      const body = await response.json().catch(() => ({})) as { content?: string; version?: string; error?: string };
+      if (!response.ok || typeof body.content !== "string") {
+        setEditError(body.error ?? `HTTP ${response.status}`);
+        return;
+      }
+      editContentRef.current = body.content;
+      editBaseRef.current = body.content;
+      editVersionRef.current = body.version ?? null;
+      storeDraft();
+      setEdit((current) => ({ filePath, initial: body.content!, revision: (current?.revision ?? 0) + 1 }));
+      setEditDirty(false);
+      setDiskChanged(false);
+      setSaveConflict(false);
+      // The view's version catches up too, so it is not taken for a change on disk.
+      void fetchContent(filePath);
+    } catch (e) {
+      setEditError(String(e));
+    } finally {
+      setEditBusy(null);
+    }
+  }, [fetchContent, filePath, sourceSessionId, storeDraft]);
+
+  const handleEditChange = useCallback((value: string) => {
+    editContentRef.current = value;
+    setEditDirty(value !== editBaseRef.current);
+    storeDraft();
+  }, [storeDraft]);
+
+  const saveEdits = useCallback(async (overwrite = false) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setEditBusy("saving");
+    setEditError(null);
+    const content = editContentRef.current;
+    try {
+      const response = await fetch(getFileApiUrl(filePath, "save", sourceSessionId), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, baseVersion: overwrite ? null : editVersionRef.current }),
+      });
+      const body = await response.json().catch(() => ({})) as { version?: string; error?: string };
+      if (response.status === 409) {
+        setSaveConflict(true);
+        return;
+      }
+      if (!response.ok) {
+        setEditError(body.error ?? `HTTP ${response.status}`);
+        return;
+      }
+      editBaseRef.current = content;
+      editVersionRef.current = body.version ?? null;
+      storeDraft();
+      setEditDirty(editContentRef.current !== content);
+      setDiskChanged(false);
+      setSaveConflict(false);
+      // The view behind the editor follows, watched or not.
+      void fetchContent(filePath);
+    } catch (e) {
+      setEditError(String(e));
+    } finally {
+      savingRef.current = false;
+      setEditBusy(null);
+    }
+  }, [fetchContent, filePath, sourceSessionId, storeDraft]);
+
+  const closeEditor = useCallback(() => {
+    if (editDirtyRef.current && !window.confirm(t("files.discardEdits"))) return;
+    deleteFileEditDraft(filePath);
+    setEdit(null);
+    setEditDirty(false);
+    setEditError(null);
+    setDiskChanged(false);
+    setSaveConflict(false);
+  }, [filePath, t]);
+
+  // A change on disk while editing (the agent, a terminal): an editor with no
+  // unsaved text takes it; one with unsaved text says so and leaves the choice.
+  // A save of our own answers before its watch event does, or is still in flight.
+  const dataVersion = data ? fileVersion(data) : null;
+  const reloadEditorRef = useRef(openEditorFromDisk);
+  reloadEditorRef.current = openEditorFromDisk;
+  useEffect(() => {
+    if (!editingRef.current || dataVersion === null || savingRef.current) return;
+    if (dataVersion === editVersionRef.current) {
+      setDiskChanged(false);
+      return;
+    }
+    if (editDirtyRef.current) setDiskChanged(true);
+    else void reloadEditorRef.current();
+  }, [dataVersion]);
+
   const isBinary = data?.binary === true;
   const isDelimitedTable = !isBinary && isDelimitedTablePath(filePath);
 
@@ -1697,7 +1856,7 @@ function TextFileViewer({
   // HTML iframe, a table — have no text of the file to point at. A mode switch
   // or a click anywhere else closes the toolbar (SelectionPopover), so no
   // anchor outlives the view it points into.
-  const quoteEnabled = !!onQuote && (effectiveDisplayMode === "preview" ? isMarkdown : effectiveDisplayMode === "source");
+  const quoteEnabled = !!onQuote && !editing && (effectiveDisplayMode === "preview" ? isMarkdown : effectiveDisplayMode === "source");
   const [quoteAnchor, setQuoteAnchor] = useState<(SelectionAnchor & { from?: QuotePosition; to?: QuotePosition }) | null>(null);
   const closeQuote = useCallback(() => setQuoteAnchor(null), []);
   const captureQuote = useCallback(() => {
@@ -1899,6 +2058,9 @@ function TextFileViewer({
       >
         <span className="file-viewer-path" style={{ fontFamily: "var(--font-mono)" }} title={filePath}>
           {getRelativeFilePath(filePath, cwd)}
+          {editing && editDirty && (
+            <span title={t("files.unsavedChanges")} aria-label={t("files.unsavedChanges")} style={{ marginLeft: 6, color: "var(--accent)" }}>●</span>
+          )}
         </span>
 
         <span className="file-viewer-meta" title={metadata}>{metadata}</span>
@@ -1915,7 +2077,46 @@ function TextFileViewer({
         )}
 
         <div className="file-viewer-controls">
-          {displayModes.length > 1 && (
+          {editing && (
+            <div className="file-viewer-mode-switch">
+              <button
+                type="button"
+                className="file-viewer-mode-button"
+                disabled={!editDirty || editBusy !== null}
+                onClick={() => void saveEdits()}
+                title={t("files.saveHint")}
+                style={{ color: editDirty ? "var(--text)" : "var(--text-muted)" }}
+              >
+                {editBusy === "saving" ? t("files.saving") : t("files.save")}
+              </button>
+              <button
+                type="button"
+                className="file-viewer-mode-button"
+                onClick={closeEditor}
+                title={t("files.closeEditorHint")}
+                style={{ color: "var(--text-muted)" }}
+              >
+                {t("files.closeEditor")}
+              </button>
+            </div>
+          )}
+
+          {!editing && !isDeletedDiff && !isBinary && (
+            <div className="file-viewer-mode-switch">
+              <button
+                type="button"
+                className="file-viewer-mode-button"
+                disabled={editBusy !== null}
+                onClick={() => void openEditorFromDisk()}
+                title={t("files.editHint")}
+                style={{ color: "var(--text-muted)" }}
+              >
+                {editBusy === "opening" ? t("i18n.loading") : t("files.edit")}
+              </button>
+            </div>
+          )}
+
+          {!editing && displayModes.length > 1 && (
             <div className="file-viewer-mode-switch" aria-label={t("i18n.fileViewMode")}>
               {displayModes.map((mode) => {
                 const active = effectiveDisplayMode === mode;
@@ -1939,7 +2140,7 @@ function TextFileViewer({
             </div>
           )}
 
-          {isHtml && !isDeletedDiff && live.supported && (
+          {!editing && isHtml && !isDeletedDiff && live.supported && (
             <div className="file-viewer-mode-switch">
               {live.url ? (
                 <>
@@ -1987,7 +2188,7 @@ function TextFileViewer({
           )}
 
           <div className="file-viewer-actions">
-            {(onAtMention || onMentionLines) && (
+            {!editing && (onAtMention || onMentionLines) && (
               <button
                 type="button"
                 onPointerDown={(event) => event.preventDefault()}
@@ -2013,7 +2214,7 @@ function TextFileViewer({
                 <MentionIcon />
               </button>
             )}
-            {effectiveDisplayMode === "source" && !isBinary && (
+            {(editing || effectiveDisplayMode === "source") && !isBinary && (
               <>
                 <button
                   type="button"
@@ -2042,7 +2243,54 @@ function TextFileViewer({
         </div>
       </div>
 
-      {showLoadMore && data?.truncated && (
+      {(editError || (editing && (diskChanged || saveConflict))) && (
+        <div
+          role="alert"
+          className="file-viewer-edit-notice"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
+            padding: "5px 12px",
+            borderBottom: "1px solid var(--border)",
+            fontSize: 11,
+            color: editError ? "#f87171" : "var(--text)",
+            background: "var(--bg-panel)",
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ flex: "1 1 auto", minWidth: 0 }}>
+            {editError
+              ? `${t("files.editFailed")}: ${editError}`
+              : saveConflict ? t("files.saveConflict") : t("files.diskChanged")}
+          </span>
+          {!editError && (
+            <>
+              <button type="button" className="file-viewer-mode-button" disabled={editBusy !== null} onClick={() => void openEditorFromDisk()}>
+                {t("files.reloadFromDisk")}
+              </button>
+              <button type="button" className="file-viewer-mode-button" disabled={editBusy !== null} onClick={() => void saveEdits(true)}>
+                {t("files.overwriteDisk")}
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="file-viewer-mode-button"
+            aria-label={t("files.dismissError")}
+            onClick={() => {
+              setEditError(null);
+              setDiskChanged(false);
+              setSaveConflict(false);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
+      {!editing && showLoadMore && data?.truncated && (
         <div
           className="file-viewer-load-more"
           style={{
@@ -2072,7 +2320,24 @@ function TextFileViewer({
         </div>
       )}
 
-      {/* Content area */}
+      {editing && edit ? (
+        <div className="file-viewer-editor" style={{ flex: 1, minHeight: 0, background: "var(--bg)" }}>
+          <MonacoFileEditor
+            fileName={getFileName(filePath)}
+            value={edit.initial}
+            revision={edit.revision}
+            isDark={isDark}
+            wrapLines={wrapLines}
+            onChange={handleEditChange}
+            onSave={() => {
+              if (editDirtyRef.current) void saveEdits();
+            }}
+            loadingLabel={t("i18n.loading")}
+            failedLabel={t("files.editorLoadFailed")}
+          />
+        </div>
+      ) : (
+      /* Content area */
       <div
         ref={contentRef}
         className="file-viewer-content"
@@ -2215,6 +2480,7 @@ function TextFileViewer({
           highlightedSource
         )}
       </div>
+      )}
 
       {quoteEnabled && quoteAnchor && onQuote && (
         <SelectionPopover anchor={quoteAnchor} onClose={closeQuote} label={t("chat.quoteSelection")}>
