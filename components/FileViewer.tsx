@@ -11,8 +11,8 @@ import { useTheme } from "@/hooks/useTheme";
 import { usePrismLanguages } from "@/hooks/usePrismLanguages";
 import { useLiveServer } from "@/hooks/useLiveServer";
 import {
-  DOCX_PREVIEW_MAX_BYTES,
   HTML_PREVIEW_MAX_BYTES,
+  convertedPreviewMaxBytes,
   getFileExt,
   isAudioPath,
   isDocumentPreviewPath,
@@ -1045,6 +1045,7 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
 
   const ext = getFileExt(filePath);
   const isPdf = ext === "pdf";
+  const previewMaxBytes = convertedPreviewMaxBytes(filePath);
   const pageFragment = isPdf && initialPage && initialPage > 0 ? `#page=${initialPage}` : "";
   const previewUrl = isPdf
     ? `${getFileApiUrl(filePath, "read", sourceSessionId, bust ? { v: bust } : undefined)}${pageFragment}`
@@ -1066,8 +1067,8 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
         if (d.error) setError(d.error);
         if (typeof d.size === "number") {
           setSize(d.size);
-          if (!isPdf && d.size > DOCX_PREVIEW_MAX_BYTES) {
-            setError("DOCX too large for preview (>10MB)");
+          if (previewMaxBytes !== null && d.size > previewMaxBytes) {
+            setError(`${ext.toUpperCase()} too large for preview (>10MB)`);
           }
         }
       })
@@ -1078,7 +1079,7 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
     return () => {
       active = false;
     };
-  }, [filePath, isPdf, sourceSessionId]);
+  }, [filePath, ext, previewMaxBytes, isPdf, sourceSessionId]);
 
   useEffect(() => {
     setWatching(false);
@@ -1103,8 +1104,8 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
           }
           if (typeof d.size === "number") {
             setSize(d.size);
-            if (!isPdf && d.size > DOCX_PREVIEW_MAX_BYTES) {
-              setError("DOCX too large for preview (>10MB)");
+            if (previewMaxBytes !== null && d.size > previewMaxBytes) {
+              setError(`${ext.toUpperCase()} too large for preview (>10MB)`);
               return;
             }
           }
@@ -1134,8 +1135,8 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
         shownVersionRef.current = fileVersion(d);
         if (typeof d.size === "number") {
           setSize(d.size);
-          if (!isPdf && d.size > DOCX_PREVIEW_MAX_BYTES) {
-            setError("DOCX too large for preview (>10MB)");
+          if (previewMaxBytes !== null && d.size > previewMaxBytes) {
+            setError(`${ext.toUpperCase()} too large for preview (>10MB)`);
             return;
           }
         }
@@ -1154,7 +1155,7 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
       es.close();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, isPdf, sourceSessionId, watchEnabled]);
+  }, [filePath, ext, previewMaxBytes, isPdf, sourceSessionId, watchEnabled]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden" }}>
@@ -1174,7 +1175,7 @@ function DocumentViewer({ filePath, cwd, sourceSessionId, initialPage, watchEnab
         <span style={{ fontFamily: "var(--font-mono)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={filePath}>
           {getRelativeFilePath(filePath, cwd)}
         </span>
-        <span style={{ marginLeft: "auto" }}>{ext === "docx" ? "docx preview" : "pdf"}</span>
+        <span style={{ marginLeft: "auto" }}>{isPdf ? "pdf" : `${ext} preview`}</span>
         {size != null && <span>{formatSize(size)}</span>}
         <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />
         <span

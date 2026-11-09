@@ -9,12 +9,11 @@ import {
 } from "@/lib/file-access";
 import { checkLinkedDirectoryApproval, withOutsideLinkTargets } from "@/lib/linked-directory";
 import {
-  DOCX_PREVIEW_MAX_BYTES,
   IMAGE_PREVIEW_MAX_BYTES,
+  convertedPreviewMaxBytes,
   documentPreviewKind,
   getAudioMime,
   getDocumentMime,
-  getFileExt,
   getImageMime,
   getVideoMime,
 } from "@/lib/file-types";
@@ -565,22 +564,34 @@ export async function GET(
       if (!stat?.isFile()) {
         return NextResponse.json({ error: "Not a file" }, { status: 400 });
       }
-      if (getFileExt(filePath) !== "docx") {
+      const previewKind = documentPreviewKind(filePath);
+      if (previewKind !== "docx" && previewKind !== "xlsx") {
         return NextResponse.json({ error: "Preview not available for this file type" }, { status: 400 });
       }
-      if (stat.size > DOCX_PREVIEW_MAX_BYTES) {
-        return NextResponse.json({ error: "DOCX too large for preview (>10MB)" }, { status: 413 });
+      const previewLimit = convertedPreviewMaxBytes(filePath);
+      if (previewLimit !== null && stat.size > previewLimit) {
+        return NextResponse.json({ error: `${previewKind.toUpperCase()} too large for preview (>10MB)` }, { status: 413 });
       }
 
-      const mammoth = await import("mammoth");
-      const result = await mammoth.convertToHtml(
-        { path: filePath },
-        {
-          externalFileAccess: false,
-          convertImage: mammoth.images.dataUri,
+      let html: string;
+      if (previewKind === "xlsx") {
+        try {
+          const { parseXlsx, renderXlsxPreviewHtml } = await import("@/lib/xlsx-preview");
+          html = renderXlsxPreviewHtml(await parseXlsx(await fs.promises.readFile(filePath)), path.basename(filePath));
+        } catch {
+          return NextResponse.json({ error: "Not a readable .xlsx workbook" }, { status: 422 });
         }
-      );
-      const html = wrapDocxPreviewHtml(result.value, path.basename(filePath));
+      } else {
+        const mammoth = await import("mammoth");
+        const result = await mammoth.convertToHtml(
+          { path: filePath },
+          {
+            externalFileAccess: false,
+            convertImage: mammoth.images.dataUri,
+          }
+        );
+        html = wrapDocxPreviewHtml(result.value, path.basename(filePath));
+      }
       return new Response(html, {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
