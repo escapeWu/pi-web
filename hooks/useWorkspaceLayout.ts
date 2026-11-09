@@ -71,6 +71,21 @@ const filePanelSide = storedChoice(FILE_PANEL_SIDE_STORAGE_KEY, parseFilePanelSi
 export const useFilePanelSide = filePanelSide.useValue;
 export const setFilePanelSide = filePanelSide.set;
 
+/**
+ * Whether the file panel's workbench shows its explorer column (the current
+ * project's tree and open editors) beside the tabs and editor. Shown unless
+ * the user hid it.
+ */
+export const WORKBENCH_EXPLORER_STORAGE_KEY = "pi-web:workbench-explorer";
+const workbenchExplorer = storedChoice(
+  WORKBENCH_EXPLORER_STORAGE_KEY,
+  (raw) => raw !== "hidden",
+  (shown) => shown ? "shown" : "hidden",
+);
+
+export const useWorkbenchExplorerShown = workbenchExplorer.useValue;
+export const setWorkbenchExplorerShown = workbenchExplorer.set;
+
 function subscribeWide(listener: () => void): () => void {
   const query = window.matchMedia(WIDE_LAYOUT_QUERY);
   query.addEventListener("change", listener);

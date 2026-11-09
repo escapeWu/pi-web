@@ -265,6 +265,7 @@ components/
   FileExplorer.tsx         file tree in the sidebar
   FileIcons.tsx            file icon helpers
   FileViewer.tsx           file content in a tab; Edit puts a text file into MonacoFileEditor
+  WorkspaceExplorer.tsx    the file panel's explorer column (VS Code layout): open editors + the current project's tree, recent projects kept mounted
   MonacoFileEditor.tsx     VS Code's Monaco (@monaco-editor/react, loaded on demand from /api/monaco/vs)
   DelimitedTable.tsx       a CSV/TSV file's Preview: virtualized table, gutter of file lines
   TabBar.tsx               file panel tab bar (file, terminal and subagent tabs)

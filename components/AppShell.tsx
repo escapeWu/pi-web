@@ -11,6 +11,7 @@ import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { FileViewer } from "./FileViewer";
 import { LiveServersButton } from "./LiveServersButton";
 import { TabBar, type Tab } from "./TabBar";
+import { WorkspaceExplorer } from "./WorkspaceExplorer";
 import { openFileTab, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, type ParkedFileWorkspace } from "./file-tab-state";
 import { SettingsPanel, SettingsSectionIcon } from "./SettingsPanel";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
@@ -28,7 +29,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile, useIsNarrowMobile } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
-import { useFilePanelSide, useIsWideLayout } from "@/hooks/useWorkspaceLayout";
+import { setWorkbenchExplorerShown, useFilePanelSide, useIsWideLayout, useWorkbenchExplorerShown } from "@/hooks/useWorkspaceLayout";
 import { useAudio } from "@/hooks/useAudio";
 import { copyText } from "@/lib/clipboard";
 import { sendAgentCommand } from "@/lib/agent-client";
@@ -95,6 +96,9 @@ type AutoNameStatus =
 
 const TOP_BAR_ICON_BUTTON_SIZE = 36;
 const AGENT_PANEL_WIDTH = 420;
+const WORKBENCH_EXPLORER_DEFAULT_WIDTH = 240;
+const WORKBENCH_EXPLORER_MIN_WIDTH = 160;
+const WORKBENCH_EXPLORER_MAX_WIDTH = 600;
 // pi's built-in tools that never change a file; any other tool may (#1144).
 const READ_ONLY_TOOL_NAMES = new Set(PRESET_READ_ONLY);
 const TOOL_END_REFRESH_MS = 1000;
@@ -336,6 +340,39 @@ export function AppShell() {
     storageKey: "pi-right-panel-width",
     widthRef: rightPanelWidthRef,
   });
+  // The file panel's workbench: the current project's explorer column beside
+  // the tabs and editor (VS Code's layout). Shown per browser on desktop; on a
+  // phone it overlays the editor and closes once a file is picked.
+  const workbenchExplorerPreference = useWorkbenchExplorerShown();
+  const [mobileExplorerOpen, setMobileExplorerOpen] = useState(false);
+  const workbenchExplorerShown = isMobile ? mobileExplorerOpen : workbenchExplorerPreference;
+  const toggleWorkbenchExplorer = useCallback(() => {
+    if (isMobile) setMobileExplorerOpen((open) => !open);
+    else setWorkbenchExplorerShown(!workbenchExplorerPreference);
+  }, [isMobile, workbenchExplorerPreference]);
+  const workbenchExplorerWidthRef = useRef(WORKBENCH_EXPLORER_DEFAULT_WIDTH);
+  // The stylesheet keeps the editor its share in a narrow panel
+  // (.file-workbench-explorer's max-width): the chosen width stays as chosen.
+  const getWorkbenchExplorerMaxWidth = useCallback(() => WORKBENCH_EXPLORER_MAX_WIDTH, []);
+  const workbenchExplorerResizer = useResizablePanel({
+    ariaLabel: translate("explorer.resize"),
+    cssVariable: "--workbench-explorer-width",
+    defaultWidth: WORKBENCH_EXPLORER_DEFAULT_WIDTH,
+    getMaxWidth: getWorkbenchExplorerMaxWidth,
+    growthDirection: "right",
+    maxWidth: WORKBENCH_EXPLORER_MAX_WIDTH,
+    minWidth: WORKBENCH_EXPLORER_MIN_WIDTH,
+    persistClamp: false,
+    storageKey: "pi-web:workbench-explorer-width",
+    widthRef: workbenchExplorerWidthRef,
+  });
+  // Closing the last tab leaves an open workbench on its explorer; without
+  // the explorer an empty panel closes as before.
+  const workbenchExplorerShownRef = useRef(workbenchExplorerShown);
+  workbenchExplorerShownRef.current = workbenchExplorerShown;
+  const closeEmptyPanel = useCallback(() => {
+    if (!workbenchExplorerShownRef.current) setRightPanelOpen(false);
+  }, []);
   const reclampSidebarWidth = sidebarResizer.reclampWidth;
   const reclampRightPanelWidth = rightPanelResizer.reclampWidth;
   // On mobile the sidebar is an overlay drawer; hide it by default so the chat
@@ -682,9 +719,11 @@ export function AppShell() {
     // Subagent tabs belong to the previous project's sessions: dropped, not parked.
     setAgentTabs([]);
     // Terminal tabs span workspaces and keep control of the panel while active.
+    // The panel itself is the workbench of whichever project is current: open,
+    // it stays open on the next project's explorer and tabs (none yet is fine).
     if (!activeFileTabId || activeFileId || activeFileTabId.startsWith("agent:")) {
       setActiveFileTabId(next.activeTabId);
-      setRightPanelOpen(next.open);
+      setRightPanelOpen((open) => open || next.open);
     }
   }, [activeFileTabId, fileTabs, rightPanelOpen]);
 
@@ -1459,7 +1498,7 @@ export function AppShell() {
     const remaining = terminalTabs.filter((item) => item.id !== tab.id);
     setTerminalTabs((tabs) => tabs.flatMap((item) => item.id !== tab.id ? [item] : replacement ? [replacement] : []));
     setActiveFileTabId((current) => current !== tab.id ? current : replacement?.id ?? remaining.at(-1)?.id ?? fileTabs.at(-1)?.id ?? lastAgentTabId(agentTabs));
-    if (!replacement && !remaining.length && !fileTabs.length && !agentTabs.length) setRightPanelOpen(false);
+    if (!replacement && !remaining.length && !fileTabs.length && !agentTabs.length) closeEmptyPanel();
   };
 
   const handleCloseFileTab = useCallback((tabId: string) => {
@@ -1474,12 +1513,12 @@ export function AppShell() {
         if (cur !== tabId) return cur;
         return fileTabs.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? lastAgentTabId(remainingAgents);
       });
-      if (fileTabs.length === 0 && terminalTabs.length === 0 && remainingAgents.length === 0) setRightPanelOpen(false);
+      if (fileTabs.length === 0 && terminalTabs.length === 0 && remainingAgents.length === 0) closeEmptyPanel();
       return;
     }
     setFileTabs((prev) => {
       const next = prev.filter((t) => t.id !== tabId);
-      if (next.length === 0 && terminalTabs.length === 0 && agentTabs.length === 0) setRightPanelOpen(false);
+      if (next.length === 0 && terminalTabs.length === 0 && agentTabs.length === 0) closeEmptyPanel();
       return next;
     });
     setActiveFileTabId((cur) => {
@@ -1487,7 +1526,7 @@ export function AppShell() {
       const remaining = fileTabs.filter((t) => t.id !== tabId);
       return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? lastAgentTabId(agentTabs);
     });
-  }, [fileTabs, terminalTabs, agentTabs]);
+  }, [fileTabs, terminalTabs, agentTabs, closeEmptyPanel]);
 
   const handleViewFullHistory = useCallback(() => {
     if (!selectedSession) return;
@@ -2367,6 +2406,32 @@ export function AppShell() {
     );
   };
 
+  // The chat's top bar normally holds this toggle: it is gone while the chat is collapsed,
+  // and with the panel on the left the sidebar's edge is the panel's. While the sidebar is
+  // open its own toolbar carries Hide, so this is only Show.
+  const panelSidebarButton = (
+    <button
+      type="button"
+      className="file-panel-expand-button file-panel-leading-button"
+      onClick={handleSidebarToggle}
+      aria-controls="session-sidebar"
+      aria-expanded={sidebarOpen}
+      title={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
+      aria-label={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
+      </svg>
+    </button>
+  );
+
+  // A file picked in the workbench's explorer opens like the sidebar's; on a
+  // phone the explorer overlays the editor, so it steps aside.
+  const handleWorkbenchOpenFile = (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff" }) => {
+    handleOpenFile(filePath, fileName, options);
+    if (isMobile) setMobileExplorerOpen(false);
+  };
+
   return (
     <>
     <style>{`
@@ -3015,150 +3080,183 @@ export function AppShell() {
           background: "var(--bg)",
         } as React.CSSProperties}
       >
-        {/* Right panel tab bar */}
-        <div className={`file-panel-bar${panelLeft ? " file-panel-bar-mirrored" : ""}`} style={{
-          display: "flex",
-          alignItems: "center",
-          flexShrink: 0,
-          height: "calc(36px + env(safe-area-inset-top))",
-          paddingTop: "env(safe-area-inset-top)",
-          background: "var(--bg-panel)",
-          borderBottom: "1px solid var(--border)",
-        }}>
-          {panelBarLeadsWithSidebar && !sidebarOpen && (
-            // The chat's top bar normally holds this toggle: it is gone while the chat is collapsed,
-            // and with the panel on the left the sidebar's edge is this bar's. While the sidebar is
-            // open its own toolbar carries Hide, so this is only Show.
-            <button
-              type="button"
-              className="file-panel-expand-button file-panel-leading-button"
-              onClick={handleSidebarToggle}
-              aria-controls="session-sidebar"
-              aria-expanded={sidebarOpen}
-              title={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
-              aria-label={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
-              </svg>
-            </button>
-          )}
-          <div className="file-panel-tabs" style={{ flex: 1, overflow: "hidden" }}>
-            <TabBar
-              tabs={panelTabs}
-              activeTabId={activeFileTabId ?? ""}
-              onSelectTab={setActiveFileTabId}
-              onCloseTab={handleCloseFileTab}
-            />
-          </div>
-          {isWideLayout && !rightPanelFullWidth && (
-            <button
-              type="button"
-              className="file-panel-expand-button file-panel-collapse-chat"
-              onClick={() => setChatCollapseRequested(!chatCollapsed)}
-              aria-pressed={chatCollapsed}
-              title={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
-              aria-label={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                {!chatCollapsed && <line x1="3" y1="3" x2="21" y2="21" />}
-              </svg>
-            </button>
-          )}
-          <button
-            type="button"
-            className="file-panel-expand-button file-panel-expand-width"
-            onClick={handleRightPanelExpandToggle}
-            aria-controls="file-panel"
-            aria-pressed={rightPanelFullWidth}
-            title={translate(rightPanelFullWidth ? "files.restorePanelWidth" : "files.expandPanel")}
-            aria-label={translate(rightPanelFullWidth ? "files.restorePanelWidth" : "files.expandPanel")}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d={rightPanelFullWidth
-                ? "M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"
-                : "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"} />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="file-panel-close"
-            onClick={() => setRightPanelOpen(false)}
-            aria-controls="file-panel"
-            aria-expanded={rightPanelOpen}
-            title={translate("files.hidePanel")}
-            aria-label={translate("files.hidePanel")}
-            style={{
-              display: "flex", alignItems: "center", justifyContent: "center",
-              width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
-              background: "var(--bg-selected)", border: "none",
-              borderLeft: panelLeft ? "none" : "1px solid var(--border)",
-              borderRight: panelLeft ? "1px solid var(--border)" : "none",
-              color: "var(--text)", cursor: "pointer", flexShrink: 0, transition: "color 0.12s",
-            }}
-            onMouseEnter={(event) => { event.currentTarget.style.color = "var(--accent)"; }}
-            onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text)"; }}
-          >
-            {renderFilePanelGlyph(panelLeft)}
-          </button>
-        </div>
-
-        {/* Only the active viewer is mounted. Lightweight per-tab state is restored on activation. */}
-        <div style={{ flex: 1, minHeight: 0, overflow: "hidden", paddingBottom: "env(safe-area-inset-bottom)" }}>
-          {activeFileTab?.filePath ? (
-            <FileViewer
-              key={`${fileWorkspaceGeneration}:${activeFileTab.id}:${activeFileTab.viewerRevision ?? 0}`}
-              filePath={activeFileTab.filePath}
-              cwd={activeCwd ?? undefined}
-              sourceSessionId={activeFileTab.sourceSessionId}
-              gitRefreshKey={explorerRefreshKey}
-              initialDisplayMode={activeFileTab.initialDisplayMode}
-              initialPage={activeFileTab.page}
-              initialState={activeFileTab.viewerState}
-              watchEnabled={rightPanelOpen}
-              onStateChange={(viewerState) => handleFileViewerStateChange(
-                fileWorkspaceGeneration,
-                activeFileTab.id,
-                activeFileTab.viewerRevision ?? 0,
-                viewerState,
-              )}
-              onMentionLines={rightPanelOpen ? handleFileLineMention : undefined}
-              onAtMention={handleAtMention}
-              onQuote={quoteSelectionEnabled ? handleQuoteReference : undefined}
-              reveal={quoteReveal?.tabId === activeFileTab.id ? quoteReveal : null}
-              onRevealHandled={handleQuoteRevealHandled}
-              onOpenFile={(filePath, page) => handleOpenFile(
-                filePath,
-                getFileName(filePath),
-                { sourceSessionId: activeFileTab.sourceSessionId, page },
-              )}
-            />
-          ) : !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab ? (
-            <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
-               {translate("files.noneOpen")}
-            </div>
-          ) : null}
-          {terminalTabs.map((tab) => (
-            <div key={tab.id} hidden={tab.id !== activeFileTabId} style={{ width: "100%", height: "100%" }}>
-              <TerminalPanel
-                tab={tab}
-                active={rightPanelOpen && tab.id === activeFileTabId}
-                onRestart={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: "restart" } : item))}
-                onClosed={() => handleTerminalClosed(tab)}
-                onCloseError={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: undefined } : item))}
+        {/* The workbench (VS Code's layout): the current project's explorer
+            column, then the tabs over the editor. */}
+        <div className={`file-workbench${workbenchExplorerShown ? " has-explorer" : ""}`}>
+          {workbenchExplorerShown && (
+            <>
+              <div
+                ref={workbenchExplorerResizer.panelRef}
+                id="workbench-explorer"
+                className={`file-workbench-explorer${workbenchExplorerResizer.isResizing ? " is-resizing" : ""}`}
+                style={{ "--workbench-explorer-width": `${workbenchExplorerResizer.width}px` } as React.CSSProperties}
+              >
+                <WorkspaceExplorer
+                  cwd={activeCwd}
+                  tabs={fileTabs}
+                  activeTabId={activeFileTabId}
+                  onSelectTab={setActiveFileTabId}
+                  onCloseTab={handleCloseFileTab}
+                  onOpenFile={handleWorkbenchOpenFile}
+                  refreshKey={explorerRefreshKey}
+                  onRefresh={handleExplorerRefresh}
+                  onAtMention={handleAtMention}
+                  onAtMentions={handleAtMentions}
+                  onOpenTerminal={handleOpenTerminal}
+                  leading={panelBarLeadsWithSidebar && !sidebarOpen && !isMobile ? panelSidebarButton : null}
+                />
+              </div>
+              <div
+                {...workbenchExplorerResizer.separatorProps}
+                aria-controls="workbench-explorer"
+                className={`panel-resize-handle workbench-explorer-resize-handle${workbenchExplorerResizer.isResizing ? " is-resizing" : ""}`}
+                title={`${translate("explorer.resize")}: ${translate("layout.resizeHint")}`}
               />
-            </div>
-          ))}
-          {activeAgentTab && (
-            <SubagentViewer
-              key={activeAgentTab.sessionId}
-              sessionId={activeAgentTab.sessionId}
-              fallbackLabel={activeAgentTab.label}
-              running={runningSessionIds.has(activeAgentTab.sessionId)}
-              onOpenFile={handleOpenLinkedFile}
-            />
+            </>
           )}
+          <div className="file-workbench-editor">
+            {/* Tab bar */}
+            <div className={`file-panel-bar${panelLeft ? " file-panel-bar-mirrored" : ""}`} style={{
+              display: "flex",
+              alignItems: "center",
+              flexShrink: 0,
+              height: "calc(36px + env(safe-area-inset-top))",
+              paddingTop: "env(safe-area-inset-top)",
+              background: "var(--bg-panel)",
+              borderBottom: "1px solid var(--border)",
+            }}>
+              {panelBarLeadsWithSidebar && !sidebarOpen && (isMobile || !workbenchExplorerShown) && panelSidebarButton}
+              <button
+                type="button"
+                className="file-panel-expand-button file-panel-leading-button file-panel-explorer-toggle"
+                onClick={toggleWorkbenchExplorer}
+                aria-controls="workbench-explorer"
+                aria-pressed={workbenchExplorerShown}
+                title={translate(workbenchExplorerShown ? "explorer.hide" : "explorer.show")}
+                aria-label={translate(workbenchExplorerShown ? "explorer.hide" : "explorer.show")}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M13 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z" /><path d="M13 3v6h6" />
+                </svg>
+              </button>
+              <div className="file-panel-tabs" style={{ flex: 1, overflow: "hidden" }}>
+                <TabBar
+                  tabs={panelTabs}
+                  activeTabId={activeFileTabId ?? ""}
+                  onSelectTab={setActiveFileTabId}
+                  onCloseTab={handleCloseFileTab}
+                />
+              </div>
+              {isWideLayout && !rightPanelFullWidth && (
+                <button
+                  type="button"
+                  className="file-panel-expand-button file-panel-collapse-chat"
+                  onClick={() => setChatCollapseRequested(!chatCollapsed)}
+                  aria-pressed={chatCollapsed}
+                  title={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
+                  aria-label={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                    {!chatCollapsed && <line x1="3" y1="3" x2="21" y2="21" />}
+                  </svg>
+                </button>
+              )}
+              <button
+                type="button"
+                className="file-panel-expand-button file-panel-expand-width"
+                onClick={handleRightPanelExpandToggle}
+                aria-controls="file-panel"
+                aria-pressed={rightPanelFullWidth}
+                title={translate(rightPanelFullWidth ? "files.restorePanelWidth" : "files.expandPanel")}
+                aria-label={translate(rightPanelFullWidth ? "files.restorePanelWidth" : "files.expandPanel")}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={rightPanelFullWidth
+                    ? "M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"
+                    : "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"} />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="file-panel-close"
+                onClick={() => setRightPanelOpen(false)}
+                aria-controls="file-panel"
+                aria-expanded={rightPanelOpen}
+                title={translate("files.hidePanel")}
+                aria-label={translate("files.hidePanel")}
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center",
+                  width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
+                  background: "var(--bg-selected)", border: "none",
+                  borderLeft: panelLeft ? "none" : "1px solid var(--border)",
+                  borderRight: panelLeft ? "1px solid var(--border)" : "none",
+                  color: "var(--text)", cursor: "pointer", flexShrink: 0, transition: "color 0.12s",
+                }}
+                onMouseEnter={(event) => { event.currentTarget.style.color = "var(--accent)"; }}
+                onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text)"; }}
+              >
+                {renderFilePanelGlyph(panelLeft)}
+              </button>
+            </div>
+
+            {/* Only the active viewer is mounted. Lightweight per-tab state is restored on activation. */}
+            <div style={{ flex: 1, minHeight: 0, overflow: "hidden", paddingBottom: "env(safe-area-inset-bottom)" }}>
+              {activeFileTab?.filePath ? (
+                <FileViewer
+                  key={`${fileWorkspaceGeneration}:${activeFileTab.id}:${activeFileTab.viewerRevision ?? 0}`}
+                  filePath={activeFileTab.filePath}
+                  cwd={activeCwd ?? undefined}
+                  sourceSessionId={activeFileTab.sourceSessionId}
+                  gitRefreshKey={explorerRefreshKey}
+                  initialDisplayMode={activeFileTab.initialDisplayMode}
+                  initialPage={activeFileTab.page}
+                  initialState={activeFileTab.viewerState}
+                  watchEnabled={rightPanelOpen}
+                  onStateChange={(viewerState) => handleFileViewerStateChange(
+                    fileWorkspaceGeneration,
+                    activeFileTab.id,
+                    activeFileTab.viewerRevision ?? 0,
+                    viewerState,
+                  )}
+                  onMentionLines={rightPanelOpen ? handleFileLineMention : undefined}
+                  onAtMention={handleAtMention}
+                  onQuote={quoteSelectionEnabled ? handleQuoteReference : undefined}
+                  reveal={quoteReveal?.tabId === activeFileTab.id ? quoteReveal : null}
+                  onRevealHandled={handleQuoteRevealHandled}
+                  onOpenFile={(filePath, page) => handleOpenFile(
+                    filePath,
+                    getFileName(filePath),
+                    { sourceSessionId: activeFileTab.sourceSessionId, page },
+                  )}
+                />
+              ) : !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab ? (
+                <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
+                   {translate("files.noneOpen")}
+                </div>
+              ) : null}
+              {terminalTabs.map((tab) => (
+                <div key={tab.id} hidden={tab.id !== activeFileTabId} style={{ width: "100%", height: "100%" }}>
+                  <TerminalPanel
+                    tab={tab}
+                    active={rightPanelOpen && tab.id === activeFileTabId}
+                    onRestart={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: "restart" } : item))}
+                    onClosed={() => handleTerminalClosed(tab)}
+                    onCloseError={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: undefined } : item))}
+                  />
+                </div>
+              ))}
+              {activeAgentTab && (
+                <SubagentViewer
+                  key={activeAgentTab.sessionId}
+                  sessionId={activeAgentTab.sessionId}
+                  fallbackLabel={activeAgentTab.label}
+                  running={runningSessionIds.has(activeAgentTab.sessionId)}
+                  onOpenFile={handleOpenLinkedFile}
+                />
+              )}
+            </div>
+          </div>
         </div>
       </div>
     </div>
