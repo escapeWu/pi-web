@@ -2852,6 +2852,16 @@ span.token.table {
     border-right: 1px solid var(--border);
   }
   /* The chat column's inline style sets its display. */
+  /* The panel's bar mirrors the right-hand one: [sidebar toggle] close, full width, collapse chat, tabs.
+     The controls sit on the screen-edge side, collapse chat nearest the chat's side as before. */
+  .file-panel-bar-mirrored .file-panel-close { order: 1; }
+  .file-panel-bar-mirrored .file-panel-expand-width { order: 2; }
+  .file-panel-bar-mirrored .file-panel-collapse-chat { order: 3; }
+  .file-panel-bar-mirrored .file-panel-tabs { order: 4; }
+  .file-panel-bar-mirrored .file-panel-expand-button {
+    border-left: none;
+    border-right: 1px solid var(--border);
+  }
   .app-layout.layout-chat-collapsed .app-chat-column,
   .app-layout.layout-chat-collapsed .right-panel-resize-handle {
     display: none !important;

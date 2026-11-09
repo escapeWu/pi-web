@@ -263,6 +263,11 @@ export function AppShell() {
   const isWideLayout = useIsWideLayout();
   const [chatCollapseRequested, setChatCollapseRequested] = useState(false);
   const chatCollapsed = chatCollapseRequested && rightPanelOpen && isWideLayout && !rightPanelFullWidth;
+  // Panel on the chat's left (wide split only): its controls mirror the right-hand layout. The
+  // panel's bar leads with the sidebar toggle, its controls sit on the screen-edge side, and the
+  // chat's top bar leads with the panel's toggle, next to the panel it opens.
+  const panelLeft = filePanelSide === "left" && isWideLayout;
+  const panelBarLeadsWithSidebar = rightPanelOpen && !rightPanelFullWidth && isWideLayout && (chatCollapsed || panelLeft);
   // Closing the panel ends the collapsed view: the next file opened does not hide the chat again.
   useEffect(() => {
     if (!rightPanelOpen) setChatCollapseRequested(false);
@@ -2315,7 +2320,16 @@ export function AppShell() {
     );
   };
 
-  const renderMainFileToggle = (mobile: boolean) => {
+  // The file panel's own glyph: a pane on the side it opens. The left one is filled so it
+  // does not read as the sidebar toggle (an outlined left pane) beside it.
+  const renderFilePanelGlyph = (left: boolean) => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      {left ? <><line x1="9" y1="3" x2="9" y2="21" /><rect x="3" y="3" width="6" height="18" fill="currentColor" fillOpacity="0.35" stroke="none" /></> : <line x1="15" y1="3" x2="15" y2="21" />}
+    </svg>
+  );
+
+  const renderMainFileToggle = (mobile: boolean, leading = false) => {
     const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
     return (
       <button
@@ -2331,22 +2345,22 @@ export function AppShell() {
         data-mobile-toolbar-file={mobile ? "true" : undefined}
         style={{
           // With a chat the Debug button is right-aligned instead (renderDebugButton); a Go Live list takes the space before the toggle.
-          marginLeft: !mobile && !showChat && !liveServersShown ? "auto" : 0,
+          marginLeft: !mobile && !leading && !showChat && !liveServersShown ? "auto" : 0,
           display: "flex", alignItems: "center", justifyContent: "center",
           width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
           visibility: covered ? "hidden" : "visible",
           pointerEvents: covered ? "none" : "auto",
           background: rightPanelOpen ? "var(--bg-selected)" : "none",
-          border: "none", borderLeft: "1px solid var(--border)",
+          border: "none",
+          borderLeft: leading ? "none" : "1px solid var(--border)",
+          borderRight: leading ? "1px solid var(--border)" : "none",
           color: rightPanelOpen ? "var(--text)" : "var(--text-muted)",
           cursor: "pointer", flexShrink: 0, transition: "color 0.12s, background 0.12s",
         }}
         onMouseEnter={(event) => { if (!covered) event.currentTarget.style.color = "var(--text)"; }}
         onMouseLeave={(event) => { event.currentTarget.style.color = rightPanelOpen ? "var(--text)" : "var(--text-muted)"; }}
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
-        </svg>
+        {renderFilePanelGlyph(leading)}
       </button>
     );
   };
@@ -2497,6 +2511,7 @@ export function AppShell() {
         {/* Top bar with sidebar toggle */}
         <div ref={topBarRef} style={{ flexShrink: 0, background: "var(--bg-panel)" }}>
         <div style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "1px solid var(--border)", height: "calc(36px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
+          {!(panelBarLeadsWithSidebar && panelLeft) && (
           <button
             onClick={handleSidebarToggle}
              title={sidebarOpen ? translate("sidebar.hide") : translate("sidebar.show")}
@@ -2520,6 +2535,8 @@ export function AppShell() {
               </svg>
             )}
           </button>
+          )}
+          {!isMobile && panelLeft && renderMainFileToggle(false, true)}
           {isMobile && (
             <div
               ref={mobileToolbarRef}
@@ -2613,7 +2630,7 @@ export function AppShell() {
               />
             </>
           )}
-          {!isMobile && renderMainFileToggle(false)}
+          {!isMobile && !panelLeft && renderMainFileToggle(false)}
           {isMobile && sessionHasBranches && (
             <BranchNavigator
               tree={branchTree}
@@ -2997,7 +3014,7 @@ export function AppShell() {
         } as React.CSSProperties}
       >
         {/* Right panel tab bar */}
-        <div style={{
+        <div className={`file-panel-bar${panelLeft ? " file-panel-bar-mirrored" : ""}`} style={{
           display: "flex",
           alignItems: "center",
           flexShrink: 0,
@@ -3006,8 +3023,9 @@ export function AppShell() {
           background: "var(--bg-panel)",
           borderBottom: "1px solid var(--border)",
         }}>
-          {chatCollapsed && (
-            // The chat's top bar, which holds this toggle, is gone while the chat is collapsed.
+          {panelBarLeadsWithSidebar && (
+            // The chat's top bar normally holds this toggle: it is gone while the chat is collapsed,
+            // and with the panel on the left the sidebar's edge is this bar's.
             <button
               type="button"
               className="file-panel-expand-button file-panel-leading-button"
@@ -3022,7 +3040,7 @@ export function AppShell() {
               </svg>
             </button>
           )}
-          <div style={{ flex: 1, overflow: "hidden" }}>
+          <div className="file-panel-tabs" style={{ flex: 1, overflow: "hidden" }}>
             <TabBar
               tabs={panelTabs}
               activeTabId={activeFileTabId ?? ""}
@@ -3033,7 +3051,7 @@ export function AppShell() {
           {isWideLayout && !rightPanelFullWidth && (
             <button
               type="button"
-              className="file-panel-expand-button"
+              className="file-panel-expand-button file-panel-collapse-chat"
               onClick={() => setChatCollapseRequested(!chatCollapsed)}
               aria-pressed={chatCollapsed}
               title={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
@@ -3047,7 +3065,7 @@ export function AppShell() {
           )}
           <button
             type="button"
-            className="file-panel-expand-button"
+            className="file-panel-expand-button file-panel-expand-width"
             onClick={handleRightPanelExpandToggle}
             aria-controls="file-panel"
             aria-pressed={rightPanelFullWidth}
@@ -3062,6 +3080,7 @@ export function AppShell() {
           </button>
           <button
             type="button"
+            className="file-panel-close"
             onClick={() => setRightPanelOpen(false)}
             aria-controls="file-panel"
             aria-expanded={rightPanelOpen}
@@ -3070,15 +3089,15 @@ export function AppShell() {
             style={{
               display: "flex", alignItems: "center", justifyContent: "center",
               width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
-              background: "var(--bg-selected)", border: "none", borderLeft: "1px solid var(--border)",
+              background: "var(--bg-selected)", border: "none",
+              borderLeft: panelLeft ? "none" : "1px solid var(--border)",
+              borderRight: panelLeft ? "1px solid var(--border)" : "none",
               color: "var(--text)", cursor: "pointer", flexShrink: 0, transition: "color 0.12s",
             }}
             onMouseEnter={(event) => { event.currentTarget.style.color = "var(--accent)"; }}
             onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text)"; }}
           >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="15" y1="3" x2="15" y2="21" />
-            </svg>
+            {renderFilePanelGlyph(panelLeft)}
           </button>
         </div>
 
