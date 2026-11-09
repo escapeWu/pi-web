@@ -28,7 +28,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile, useIsNarrowMobile } from "@/hooks/useIsMobile";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
-import { setChatCollapsedPreference, useChatCollapsedPreference, useFilePanelSide, useIsWideLayout } from "@/hooks/useWorkspaceLayout";
+import { useFilePanelSide, useIsWideLayout } from "@/hooks/useWorkspaceLayout";
 import { useAudio } from "@/hooks/useAudio";
 import { copyText } from "@/lib/clipboard";
 import { sendAgentCommand } from "@/lib/agent-client";
@@ -261,15 +261,11 @@ export function AppShell() {
   // sidebar. Closing the panel brings the chat back.
   const filePanelSide = useFilePanelSide();
   const isWideLayout = useIsWideLayout();
-  const chatCollapsedPreference = useChatCollapsedPreference();
-  const chatCollapsed = chatCollapsedPreference && rightPanelOpen && isWideLayout && !rightPanelFullWidth;
-  // Closing the panel ends the collapsed view for good: the next file opened
-  // does not hide the chat again. Only a close counts, not the closed panel a
-  // page starts with before its saved tabs are restored.
-  const rightPanelWasOpenRef = useRef(rightPanelOpen);
+  const [chatCollapseRequested, setChatCollapseRequested] = useState(false);
+  const chatCollapsed = chatCollapseRequested && rightPanelOpen && isWideLayout && !rightPanelFullWidth;
+  // Closing the panel ends the collapsed view: the next file opened does not hide the chat again.
   useEffect(() => {
-    if (rightPanelWasOpenRef.current && !rightPanelOpen) setChatCollapsedPreference(false);
-    rightPanelWasOpenRef.current = rightPanelOpen;
+    if (!rightPanelOpen) setChatCollapseRequested(false);
   }, [rightPanelOpen]);
   useEffect(() => {
     if (!rightPanelOpen || isMobile) setRightPanelExpanded(false);
@@ -3038,7 +3034,7 @@ export function AppShell() {
             <button
               type="button"
               className="file-panel-expand-button"
-              onClick={() => setChatCollapsedPreference(!chatCollapsed)}
+              onClick={() => setChatCollapseRequested(!chatCollapsed)}
               aria-pressed={chatCollapsed}
               title={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}
               aria-label={translate(chatCollapsed ? "files.showChat" : "files.collapseChat")}

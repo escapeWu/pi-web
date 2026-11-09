@@ -2,24 +2,19 @@ import { useSyncExternalStore } from "react";
 
 /**
  * Per-browser layout of the wide desktop split (960px and up): which side the
- * file panel (editor, viewers, terminals) takes beside the chat, and whether
- * the chat is collapsed so the panel fills the space next to the sidebar.
- * Kept like useFilesPlacement: localStorage, followed across tabs, the default
- * on the server and during hydration. Narrower screens overlay the panel and
- * ignore both.
+ * file panel (editor, viewers, terminals) takes beside the chat. Kept like
+ * useFilesPlacement: localStorage, followed across tabs, the default on the
+ * server and during hydration. Narrower screens overlay the panel and ignore
+ * it. (Collapsing the chat is page state in AppShell: it lasts while the
+ * panel stays open, and file tabs do not survive a reload.)
  */
 export type FilePanelSide = "right" | "left";
 export const FILE_PANEL_SIDE_STORAGE_KEY = "pi-web:file-panel-side";
-export const CHAT_COLLAPSED_STORAGE_KEY = "pi-web:chat-collapsed";
 /** Where the split layout starts; below it the file panel overlays the chat (app/globals.css). */
 export const WIDE_LAYOUT_QUERY = "(min-width: 960px)";
 
 export function parseFilePanelSide(raw: string | null): FilePanelSide {
   return raw === "left" ? "left" : "right";
-}
-
-export function parseChatCollapsed(raw: string | null): boolean {
-  return raw === "1";
 }
 
 function storedChoice<T>(key: string, parse: (raw: string | null) => T, serialize: (value: T) => string) {
@@ -72,13 +67,9 @@ function storedChoice<T>(key: string, parse: (raw: string | null) => T, serializ
 }
 
 const filePanelSide = storedChoice(FILE_PANEL_SIDE_STORAGE_KEY, parseFilePanelSide, (side) => side);
-const chatCollapsed = storedChoice(CHAT_COLLAPSED_STORAGE_KEY, parseChatCollapsed, (collapsed) => (collapsed ? "1" : "0"));
 
 export const useFilePanelSide = filePanelSide.useValue;
 export const setFilePanelSide = filePanelSide.set;
-/** The stored wish; AppShell collapses the chat only while a file panel is open on a wide screen. */
-export const useChatCollapsedPreference = chatCollapsed.useValue;
-export const setChatCollapsedPreference = chatCollapsed.set;
 
 function subscribeWide(listener: () => void): () => void {
   const query = window.matchMedia(WIDE_LAYOUT_QUERY);
