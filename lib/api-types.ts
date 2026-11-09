@@ -59,6 +59,14 @@ export interface UploadSettingsResponse {
   max: number;
 }
 
+/** Settings › Sidebar's recent-sessions limit, with the bounds its slider offers. */
+export interface SidebarSettingsResponse {
+  recentSessions: number;
+  default: number;
+  min: number;
+  max: number;
+}
+
 export interface SkillSearchResult {
   package: string;
   installs: string;

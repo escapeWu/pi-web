@@ -16,9 +16,11 @@ import {
 import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement";
 import { setFilePanelSide, useFilePanelSide } from "@/hooks/useWorkspaceLayout";
+import { setSidebarRecentSessions } from "@/hooks/useSidebarSettings";
+import { RECENT_SESSIONS_DEFAULT, RECENT_SESSIONS_MAX, RECENT_SESSIONS_MIN } from "@/lib/recent-sessions-limit";
 import { APP_ICON_IDS, APP_ICON_LABELS, appIconFiles, type AppIconId } from "@/lib/app-icon";
 import { sendAgentCommand } from "@/lib/agent-client";
-import type { ProjectTrustStatus, ToolSettingsResponse, UploadSettingsResponse } from "@/lib/api-types";
+import type { ProjectTrustStatus, SidebarSettingsResponse, ToolSettingsResponse, UploadSettingsResponse } from "@/lib/api-types";
 import type { ForkChatCapabilities } from "@/lib/fork-chat";
 import { UPLOAD_MAX_FILE_MB_DEFAULT, UPLOAD_MAX_FILE_MB_MAX, UPLOAD_MAX_FILE_MB_MIN, type UploadLimitSource } from "@/lib/upload-limit";
 import {
@@ -99,6 +101,11 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const [appIcon, setAppIcon] = useState<AppIconId | null>(null);
   const [appIconSaving, setAppIconSaving] = useState(false);
   const [appIconError, setAppIconError] = useState<string | null>(null);
+  const [recentSessions, setRecentSessions] = useState<number | null>(null);
+  const [recentSessionsSaving, setRecentSessionsSaving] = useState(false);
+  const [recentSessionsError, setRecentSessionsError] = useState<string | null>(null);
+  // The slider is committed when the drag, key or focus ends, not on every step.
+  const savedRecentSessionsRef = useRef<number | null>(null);
   const [uploadLimit, setUploadLimit] = useState<{ maxFileMb: number; source: UploadLimitSource } | null>(null);
   const [uploadLimitSaving, setUploadLimitSaving] = useState(false);
   const [uploadLimitError, setUploadLimitError] = useState<string | null>(null);
@@ -144,6 +151,48 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
       .catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/sidebar-settings")
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: SidebarSettingsResponse | null) => {
+        if (cancelled || !data || typeof data.recentSessions !== "number") return;
+        savedRecentSessionsRef.current = data.recentSessions;
+        setRecentSessions(data.recentSessions);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // The sidebar draws the same tree for every client, so this belongs to the
+  // instance and saves on the server; the tree picks a save up at once.
+  const saveRecentSessions = async (value: number) => {
+    setRecentSessionsSaving(true);
+    setRecentSessionsError(null);
+    try {
+      const response = await fetch("/api/sidebar-settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recentSessions: value }),
+      });
+      const data = await response.json() as SidebarSettingsResponse & { error?: string };
+      if (!response.ok || data.error) throw new Error(data.error ?? `HTTP ${response.status}`);
+      savedRecentSessionsRef.current = data.recentSessions;
+      setRecentSessions(data.recentSessions);
+      setSidebarRecentSessions(data.recentSessions);
+    } catch (cause) {
+      setRecentSessionsError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRecentSessionsSaving(false);
+    }
+  };
+
+  const commitRecentSessions = () => {
+    if (recentSessions === null || recentSessionsSaving) return;
+    if (recentSessions === savedRecentSessionsRef.current) return;
+    void saveRecentSessions(recentSessions);
+  };
 
   // The limit belongs to this pi-web instance: the upload route enforces it for
   // every client, so it saves on the server. `null` hands it back to the
@@ -605,6 +654,43 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
           </div>
         </div>
         <p id="settings-files-placement-description" className="settings-general-description">{t("settings.filesPlacementDescription")}</p>
+        <div className="settings-chat-options">
+          <div className="settings-chat-option settings-chat-range-option">
+            <div className="settings-chat-range-header">
+              <label htmlFor="settings-recent-sessions">{t("settings.recentSessions")}</label>
+              <output htmlFor="settings-recent-sessions">{recentSessions ?? RECENT_SESSIONS_DEFAULT}</output>
+              <ConfigButton
+                variant="ghost"
+                size="small"
+                className="settings-chat-reset"
+                title={t("settings.resetRecentSessions")}
+                aria-label={t("settings.resetRecentSessions")}
+                disabled={recentSessions === null || recentSessionsSaving || recentSessions === RECENT_SESSIONS_DEFAULT}
+                onClick={() => void saveRecentSessions(RECENT_SESSIONS_DEFAULT)}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5" />
+                </svg>
+              </ConfigButton>
+            </div>
+            <input
+              id="settings-recent-sessions"
+              type="range"
+              min={RECENT_SESSIONS_MIN}
+              max={RECENT_SESSIONS_MAX}
+              step={1}
+              value={recentSessions ?? RECENT_SESSIONS_DEFAULT}
+              disabled={recentSessions === null || recentSessionsSaving}
+              aria-describedby="settings-recent-sessions-description"
+              onChange={(event) => setRecentSessions(Number(event.target.value))}
+              onPointerUp={commitRecentSessions}
+              onKeyUp={commitRecentSessions}
+              onBlur={commitRecentSessions}
+            />
+          </div>
+        </div>
+        <p id="settings-recent-sessions-description" className="settings-general-description">{t("settings.recentSessionsDescription")}</p>
+        {recentSessionsError && <p role="alert" className="settings-general-error">{recentSessionsError}</p>}
       </section>
 
       <section className="settings-general-section">

@@ -31,7 +31,8 @@ import {
 import { parseFormDataWithinLimit, parseJsonWithinLimit, RequestBodyTooLargeError } from "@/lib/bounded-form-data";
 import { parseTextSaveBody, readEditableText, saveEditedText, TEXT_SAVE_MAX_REQUEST_BYTES } from "@/lib/text-edit";
 import { filePathFromApiSegments, samePath } from "@/lib/paths";
-import { hasParentDirectorySegment } from "@/lib/path-security";
+import { hasParentDirectorySegment, resolveRealRoots } from "@/lib/path-security";
+import { createEntry, deleteEntry, renameEntry, validateEntryName } from "@/lib/file-ops";
 import { readTextPreviewChunk } from "@/lib/text-preview";
 import { registerFileWatch } from "@/lib/file-watch-registry";
 import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
@@ -86,7 +87,12 @@ function parseFileRequestType(value: string): FileRequestType | null {
 async function getUploadDirectory(segments: string[]): Promise<
   { directory: string } | { response: NextResponse }
 > {
-  const directory = filePathFromApiSegments(segments);
+  return getWritableDirectory(filePathFromApiSegments(segments));
+}
+
+async function getWritableDirectory(directory: string): Promise<
+  { directory: string } | { response: NextResponse }
+> {
   const allowedRoots = await getAllowedFileRoots();
   if (!isFilePathAllowed(directory, allowedRoots)) {
     return { response: NextResponse.json({ error: "Access denied" }, { status: 403 }) };
@@ -188,6 +194,65 @@ async function saveTextFile(request: NextRequest, segments: string[]): Promise<N
   return NextResponse.json({ size: result.size, mtime: result.mtime, version: result.version });
 }
 
+// The file tree's context menu: create / rename / delete one entry. Rename and
+// delete authorize the entry's parent directory (resolved, like an upload), so a
+// link inside a root is acted on itself and never followed out of it; a
+// workspace root is never renamed or deleted.
+async function modifyEntry(
+  request: NextRequest,
+  segments: string[],
+  type: "create" | "rename" | "delete",
+): Promise<NextResponse> {
+  const target = filePathFromApiSegments(segments);
+  if (hasParentDirectorySegment(target)) {
+    return NextResponse.json({ error: "Access denied" }, { status: 403 });
+  }
+  let body: { name?: unknown; kind?: unknown } = {};
+  if (type !== "delete") {
+    if (!hasJsonContentType(request)) {
+      return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+    }
+    body = (await request.json().catch(() => null)) ?? {};
+  }
+
+  const parent = type === "create" ? target : path.dirname(target);
+  const writable = await getWritableDirectory(parent);
+  if ("response" in writable) return writable.response;
+  const { directory } = writable;
+
+  let result;
+  if (type === "create") {
+    if (body.kind !== "file" && body.kind !== "directory") {
+      return NextResponse.json({ error: "kind must be \"file\" or \"directory\"" }, { status: 400 });
+    }
+    if (typeof body.name !== "string") {
+      return NextResponse.json({ error: "name must be a string" }, { status: 400 });
+    }
+    result = createEntry(directory, body.name, body.kind);
+  } else {
+    const name = path.basename(target);
+    const invalid = validateEntryName(name);
+    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
+    const roots = await getAllowedFileRoots();
+    const entry = path.join(directory, name);
+    for (const root of [...roots, ...resolveRealRoots(roots)]) {
+      if (samePath(entry, root) || samePath(target, root)) {
+        return NextResponse.json({ error: "Cannot change a workspace root" }, { status: 403 });
+      }
+    }
+    if (type === "rename") {
+      if (typeof body.name !== "string") {
+        return NextResponse.json({ error: "name must be a string" }, { status: 400 });
+      }
+      result = renameEntry(directory, name, body.name);
+    } else {
+      result = deleteEntry(directory, name);
+    }
+  }
+  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+  return NextResponse.json({ path: result.path });
+}
+
 function parseUploadFileNames(value: unknown): string[] | null {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) return null;
   return value;
@@ -206,6 +271,7 @@ export async function POST(
     const type = request.nextUrl.searchParams.get("type") ?? "upload";
     if (type === "allow-link") return allowLinkedDirectory(request, segments);
     if (type === "save") return saveTextFile(request, segments);
+    if (type === "create" || type === "rename" || type === "delete") return modifyEntry(request, segments, type);
 
     const uploadDirectory = await getUploadDirectory(segments);
     if ("response" in uploadDirectory) return uploadDirectory.response;

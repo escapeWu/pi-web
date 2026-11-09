@@ -19,6 +19,10 @@ import type { FileTreeHiddenReason } from "@/lib/file-tree-visibility";
 import { createExpandedPathsMemory } from "@/lib/file-tree-expansion";
 import { droppedItems } from "@/hooks/useDragDrop";
 import { useI18n } from "@/hooks/useI18n";
+import { useIsMobile } from "@/hooks/useIsMobile";
+import { SidebarMenu, type SidebarMenuAnchor, type SidebarMenuItem } from "./SidebarMenu";
+import { FileNameForm } from "./FileNameForm";
+import { AtIcon, DownloadIcon, FilePlusIcon, FolderPlusIcon, FolderIcon as MenuFolderIcon, PencilIcon, TrashIcon, UploadIcon } from "./SidebarIcons";
 type Translate = ReturnType<typeof useI18n>["t"];
 
 /** Why a listed entry is normally left out; only listings with `hidden=1` report it. */
@@ -127,6 +131,41 @@ async function allowOutsideLink(linkPath: string, target: string): Promise<void>
   if (!res.ok) throw await responseError(res, "Failed to allow the linked folder");
 }
 
+// The context menu's writes (POST ?type=create | rename | delete on /api/files).
+async function postFileEntry(
+  entryPath: string,
+  type: "create" | "rename" | "delete",
+  body?: { name: string; kind?: "file" | "directory" },
+): Promise<void> {
+  const res = await fetch(`/api/files/${encodeFilePathForApi(entryPath)}?type=${type}`, {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw await responseError(res, "File operation failed");
+}
+
+type MenuMode = "menu" | "newFile" | "newFolder" | "rename";
+
+/** The file menu: where it opened, on which row (null: the project folder), and whether it shows its items or a name prompt. */
+interface TreeMenuState {
+  anchor: SidebarMenuAnchor;
+  node: FileNode | null;
+  mode: MenuMode;
+}
+
+interface FileManagerAvailability {
+  supported: boolean;
+  reason: string | null;
+  platform: string;
+}
+
+// Server error codes of /api/open-in-explorer with a translation; any other code is shown verbatim.
+const FILE_MANAGER_ERROR_KEYS: Record<string, string> = {
+  remote: "sidebar.openInExplorerRemoteOnly",
+  "unsupported-platform": "sidebar.openInExplorerUnsupported",
+};
+
 async function fetchGitStatus(cwd: string): Promise<GitStatusResponse> {
   const params = new URLSearchParams({ cwd });
   const res = await fetch(`/api/git/status?${params.toString()}`);
@@ -219,6 +258,7 @@ export function TreeNode({
   dropTargetPath,
   onDropFiles,
   onDropTargetChange,
+  onContextMenu,
   t,
 }: {
   node: FileNode;
@@ -238,6 +278,8 @@ export function TreeNode({
   dropTargetPath?: string | null;
   onDropFiles?: (directory: string, items: DroppedItem[]) => void;
   onDropTargetChange?: (path: string | null) => void;
+  /** A right-click on the row: the explorer opens its file menu (FileExplorer). */
+  onContextMenu?: (event: React.MouseEvent, node: FileNode) => void;
   t: Translate;
 }) {
   const open = expandedPaths.has(node.fullPath);
@@ -348,6 +390,7 @@ export function TreeNode({
     <div>
       <div
         onClick={handleClick}
+        onContextMenu={onContextMenu ? (event) => onContextMenu(event, node) : undefined}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onDragOver={node.isDir ? (event) => {
@@ -588,6 +631,7 @@ export function TreeNode({
               dropTargetPath={dropTargetPath}
               onDropFiles={onDropFiles}
               onDropTargetChange={onDropTargetChange}
+              onContextMenu={onContextMenu}
               t={t}
             />
           ))}
@@ -634,6 +678,8 @@ function ChangeRow({
   return (
     <div
       onClick={() => onOpenFile(status.filePath, name, { modeHint: "diff" })}
+      // Not a tree row: keep the browser menu, and keep the explorer's background menu off it.
+      onContextMenu={(event) => event.stopPropagation()}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       title={status.filePath}
@@ -767,6 +813,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const prevCwdRef = useRef<string | null>(null);
   const expandedPathsRef = useRef(expandedPaths);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  // The folder a menu's "Upload here" picked; null means the cwd (the toolbar button).
+  const uploadTargetRef = useRef<string | null>(null);
   const refreshToken = `${refreshKey ?? 0}:${treeRefreshKey}`;
   const uploadBusy = uploadPhase !== "idle";
   const hasSearchQuery = searchQuery.trim().length > 0;
@@ -954,11 +1002,14 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const handleUploadInput = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    void prepareUpload(files, cwd);
+    const directory = uploadTargetRef.current ?? cwd;
+    uploadTargetRef.current = null;
+    void prepareUpload(files, directory);
   }, [cwd, prepareUpload]);
 
   useImperativeHandle(ref, () => ({
     openUploadPicker() {
+      uploadTargetRef.current = null;
       if (!uploadBusy) uploadInputRef.current?.click();
     },
   }), [uploadBusy]);
@@ -1106,6 +1157,202 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     );
   }, [cwd, onAtMentions, uploadSummary]);
 
+  // ---- Right-click file menu (VS Code's explorer menu) ----
+  const isMobile = useIsMobile();
+  const [menu, setMenu] = useState<TreeMenuState | null>(null);
+  const [formBusy, setFormBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [fileManager, setFileManager] = useState<FileManagerAvailability | null>(null);
+
+  const closeMenu = useCallback(() => {
+    setMenu(null);
+    setFormBusy(false);
+    setFormError(null);
+  }, []);
+
+  const openContextMenu = useCallback((event: React.MouseEvent, node: FileNode | null) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setFormBusy(false);
+    setFormError(null);
+    setMenu({ anchor: { kind: "point", x: event.clientX, y: event.clientY }, node, mode: "menu" });
+  }, []);
+
+  // Empty space in the explorer is the project folder itself; the search field
+  // and other inputs keep the browser's own menu (copy, paste).
+  const handleBackgroundContextMenu = useCallback((event: React.MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable]")) return;
+    openContextMenu(event, null);
+  }, [openContextMenu]);
+
+  // Only the server can raise a file-manager window, and only for a browser on
+  // that machine: ask once, when the menu first opens.
+  useEffect(() => {
+    if (menu === null || fileManager !== null) return;
+    let cancelled = false;
+    fetch("/api/open-in-explorer")
+      .then((res) => res.ok ? res.json() as Promise<FileManagerAvailability> : null)
+      .then((data) => { if (!cancelled && data) setFileManager(data); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [fileManager, menu]);
+
+  // A file's folder is where its siblings go; the project folder for no node.
+  const directoryOf = useCallback((node: FileNode | null) => (
+    !node ? cwd : node.isDir ? node.fullPath : getFileDirectory(node.fullPath)
+  ), [cwd]);
+
+  const submitMenuForm = useCallback(async (name: string) => {
+    if (!menu || menu.mode === "menu") return;
+    setFormBusy(true);
+    setFormError(null);
+    try {
+      if (menu.mode === "rename" && menu.node) {
+        const directory = getFileDirectory(menu.node.fullPath);
+        await postFileEntry(menu.node.fullPath, "rename", { name });
+        setHighlightedPaths(new Set([joinFilePath(directory, name)]));
+      } else {
+        const directory = directoryOf(menu.node);
+        await postFileEntry(directory, "create", { name, kind: menu.mode === "newFolder" ? "directory" : "file" });
+        const created = joinFilePath(directory, name);
+        // Show the new entry: open the folder it landed in, as VS Code does.
+        if (directory !== cwd) handleToggleExpanded(directory, true);
+        setHighlightedPaths(new Set([created]));
+        if (menu.mode === "newFile") onOpenFile(created, name);
+      }
+      setTreeRefreshKey((key) => key + 1);
+      closeMenu();
+    } catch (failure) {
+      setFormError(failure instanceof Error ? failure.message : String(failure));
+      setFormBusy(false);
+    }
+  }, [closeMenu, cwd, directoryOf, handleToggleExpanded, menu, onOpenFile]);
+
+  const deleteNode = useCallback(async (node: FileNode) => {
+    const message = t(node.isDir ? "files.menu.deleteFolderConfirm" : "files.menu.deleteConfirm", { name: node.name });
+    if (!window.confirm(message)) return;
+    try {
+      await postFileEntry(node.fullPath, "delete");
+      setTreeRefreshKey((key) => key + 1);
+    } catch (failure) {
+      setUploadError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }, [t]);
+
+  const revealNode = useCallback(async (node: FileNode | null) => {
+    try {
+      const res = await fetch("/api/open-in-explorer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: node ? node.fullPath : cwd }),
+      });
+      if (res.ok) return;
+      const data = await res.json().catch(() => ({})) as { error?: string };
+      const code = data.error ?? `HTTP ${res.status}`;
+      setUploadError(code in FILE_MANAGER_ERROR_KEYS ? t(FILE_MANAGER_ERROR_KEYS[code]) : code);
+    } catch (failure) {
+      setUploadError(failure instanceof Error ? failure.message : String(failure));
+    }
+  }, [cwd, t]);
+
+  const downloadNode = useCallback((node: FileNode) => {
+    const link = document.createElement("a");
+    link.href = `/api/files/${encodeFilePathForApi(node.fullPath)}?type=download`;
+    link.download = node.name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, []);
+
+  const menuItems = useMemo<SidebarMenuItem[]>(() => {
+    if (!menu) return [];
+    const { node } = menu;
+    const startForm = (mode: MenuMode) => (event: { keepOpen(): void }) => {
+      event.keepOpen();
+      setMenu((current) => (current ? { ...current, mode } : current));
+    };
+    const revealLabel = t(
+      fileManager?.platform === "darwin"
+        ? "files.menu.revealFinder"
+        : fileManager?.platform === "win32"
+          ? "files.menu.revealExplorer"
+          : "files.menu.revealFileManager",
+    );
+    const revealUnavailable = fileManager?.supported === false;
+    const items: SidebarMenuItem[] = [
+      { type: "item", id: "new-file", label: t("files.menu.newFile"), icon: <FilePlusIcon />, onSelect: startForm("newFile") },
+      { type: "item", id: "new-folder", label: t("files.menu.newFolder"), icon: <FolderPlusIcon />, onSelect: startForm("newFolder") },
+      { type: "separator", id: "sep-create" },
+      {
+        type: "item",
+        id: "reveal",
+        label: revealLabel,
+        icon: <MenuFolderIcon />,
+        disabled: revealUnavailable,
+        title: revealUnavailable
+          ? t(fileManager?.reason === "remote" ? "sidebar.openInExplorerRemoteOnly" : "sidebar.openInExplorerUnsupported")
+          : undefined,
+        onSelect: () => { void revealNode(node); },
+      },
+    ];
+    if (node && onAtMention) {
+      items.push({
+        type: "item",
+        id: "mention",
+        label: t("files.menu.mention"),
+        icon: <AtIcon />,
+        onSelect: () => onAtMention(getRelativeFilePath(node.fullPath, cwd), node.isDir),
+      });
+    }
+    items.push({ type: "separator", id: "sep-transfer" });
+    if (node && !node.isDir) {
+      items.push({ type: "item", id: "download", label: t("files.menu.download"), icon: <DownloadIcon />, onSelect: () => downloadNode(node) });
+    }
+    items.push({
+      type: "item",
+      id: "upload",
+      label: t("files.menu.uploadHere"),
+      icon: <UploadIcon />,
+      disabled: uploadBusy,
+      onSelect: () => {
+        uploadTargetRef.current = directoryOf(node);
+        uploadInputRef.current?.click();
+      },
+    });
+    if (node) {
+      items.push(
+        { type: "separator", id: "sep-modify" },
+        { type: "item", id: "rename", label: t("files.menu.rename"), icon: <PencilIcon />, onSelect: startForm("rename") },
+        { type: "item", id: "delete", label: t("files.menu.delete"), icon: <TrashIcon />, danger: true, onSelect: () => { void deleteNode(node); } },
+      );
+    }
+    return items;
+  }, [cwd, deleteNode, directoryOf, downloadNode, fileManager, menu, onAtMention, revealNode, t, uploadBusy]);
+
+  let menuForm: React.ReactNode = null;
+  let menuTitle: string | undefined;
+  if (menu && menu.mode !== "menu") {
+    const directory = directoryOf(menu.node);
+    const relative = getRelativeFilePath(directory, cwd);
+    const directoryLabel = relative === directory ? t("files.menu.rootName") : relative;
+    menuTitle = menu.mode === "rename"
+      ? t("files.menu.renameTitle", { name: menu.node?.name ?? "" })
+      : t(menu.mode === "newFolder" ? "files.menu.newFolderTitle" : "files.menu.newFileTitle", { directory: directoryLabel });
+    menuForm = (
+      <FileNameForm
+        key={menu.mode}
+        heading={menuTitle}
+        initialName={menu.mode === "rename" ? menu.node?.name : ""}
+        busy={formBusy}
+        error={formError}
+        onSubmit={(name) => { void submitMenuForm(name); }}
+        onCancel={closeMenu}
+      />
+    );
+  } else if (menu) {
+    menuTitle = menu.node?.name ?? getFileName(cwd);
+  }
+
   return (
     <div
       style={{ minHeight: "100%" }}
@@ -1113,6 +1360,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       onDragOver={handleExplorerDragOver}
       onDragLeave={handleExplorerDragLeave}
       onDrop={handleExplorerDrop}
+      onContextMenu={handleBackgroundContextMenu}
     >
       <input ref={uploadInputRef} type="file" multiple hidden onChange={handleUploadInput} />
       {showUploadFeedback && (
@@ -1299,6 +1547,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
                     dropTargetPath={dropTargetPath}
                     onDropFiles={handleDropFiles}
                     onDropTargetChange={handleDropTargetChange}
+                    onContextMenu={openContextMenu}
                     t={t}
                   />
                 ))}
@@ -1363,6 +1612,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
                 dropTargetPath={dropTargetPath}
                 onDropFiles={handleDropFiles}
                 onDropTargetChange={handleDropTargetChange}
+                onContextMenu={openContextMenu}
                 t={t}
               />
             ))
@@ -1409,6 +1659,21 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           })}
         </div>
       )}
+      <SidebarMenu
+        open={menu !== null}
+        anchor={menu?.anchor ?? null}
+        sheet={isMobile}
+        ariaLabel={t("files.menu.label")}
+        title={menuTitle}
+        items={menuItems}
+        cancelLabel={t("files.menu.cancel")}
+        focusCancel={false}
+        focusKey={menu?.mode}
+        onClose={closeMenu}
+        width={220}
+      >
+        {menuForm}
+      </SidebarMenu>
     </div>
   );
 });

@@ -17,6 +17,7 @@
  * rest; in each band the projects without a place come first.
  */
 
+import { recentSessionsLimit, RECENT_SESSIONS_DEFAULT } from "./recent-sessions-limit";
 import { listSessionFamilies, type SessionFamily } from "./session-family";
 import { storedProjectName, type ProjectMovePosition, type SessionUiFamilyState, type SessionUiState } from "./session-ui-state-shared";
 import type { SessionInfo } from "./types";
@@ -39,7 +40,8 @@ export const SIDEBAR_ROW_HEIGHTS: Record<SidebarLayout, Record<SidebarRowKind, n
   desktop: { "pinned-header": 28, session: 28, "pinned-more": 26, group: 28, "group-more": 26, "group-empty": 28, spacer: 8, "footer-open": 28, "footer-archived": 28, "archive-group": 28 },
   mobile: { "pinned-header": 44, session: 44, "pinned-more": 36, group: 44, "group-more": 36, "group-empty": 44, spacer: 8, "footer-open": 44, "footer-archived": 44, "archive-group": 44 },
 };
-export const GROUP_VISIBLE_LIMIT = 6;
+/** The default of a group's newest families shown before "show more"; Settings › Sidebar sets it (1–10). */
+export const GROUP_VISIBLE_LIMIT = RECENT_SESSIONS_DEFAULT;
 export const PINNED_VISIBLE_LIMIT = 8;
 /** How many more families each "show more" click reveals. */
 export const SHOW_MORE_STEP = 20;
@@ -85,6 +87,12 @@ export interface SessionTreeInput {
   groupExpansion: Readonly<Record<string, boolean>>;
   /** Families revealed beyond the base limit by "show more", per projectKey or PINNED_MORE_KEY. */
   moreShown: Readonly<Record<string, number>>;
+  /**
+   * How many of a group's newest families it shows before "show more"
+   * (Settings › Sidebar's recent-sessions limit; GROUP_VISIBLE_LIMIT by
+   * default). Out of bounds reads as the default.
+   */
+  groupVisibleLimit?: number;
   pinnedCollapsed: boolean;
 }
 
@@ -533,7 +541,7 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
       if (groupFamilies.length === 0) {
         rows.push({ kind: "group-empty", key: `empty:${project.key}`, project });
       } else {
-        const { visible, revealed, nextShown } = visibleFamilies(groupFamilies, GROUP_VISIBLE_LIMIT, shownMoreFor(input.moreShown, project.key), input);
+        const { visible, revealed, nextShown } = visibleFamilies(groupFamilies, recentSessionsLimit(input.groupVisibleLimit), shownMoreFor(input.moreShown, project.key), input);
         for (const family of visible) rows.push(sessionRow(family, "group", project, input));
         const more = moreRowState(groupFamilies.length, visible.length, revealed);
         if (more) rows.push({ kind: "group-more", key: `more:${project.key}`, projectKey: project.key, ...more, nextShown });

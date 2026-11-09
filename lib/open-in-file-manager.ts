@@ -1,5 +1,6 @@
 import { spawn } from "child_process";
 import { isIP } from "net";
+import { dirname } from "path";
 
 const FILE_MANAGER_BY_PLATFORM = new Map<string, string>([
   ["win32", "explorer.exe"],
@@ -18,6 +19,25 @@ export function isFileManagerSupported(platform: string): boolean {
  * @param target The directory to open
  * @returns The command and its arguments, or null on an unsupported platform
  */
+/**
+ * Builds the command that shows one entry selected in the OS file manager
+ * (macOS `open -R`, Windows `explorer /select,`). Linux has no selection
+ * convention in `xdg-open`, so it opens the entry's folder.
+ * @param platform A Node `process.platform` value
+ * @param target The file or folder to reveal
+ * @returns The command and its arguments, or null on an unsupported platform
+ */
+export function fileManagerRevealCommand(
+  platform: string,
+  target: string,
+): { command: string; args: string[] } | null {
+  const command = FILE_MANAGER_BY_PLATFORM.get(platform);
+  if (!command) return null;
+  if (platform === "darwin") return { command, args: ["-R", target] };
+  if (platform === "win32") return { command, args: [`/select,${target}`] };
+  return { command, args: [dirname(target)] };
+}
+
 export function fileManagerCommand(
   platform: string,
   target: string,
@@ -56,13 +76,15 @@ export function isLoopbackHost(host: string | null | undefined): boolean {
  * should only pass project directories such as the explorer root.
  * @param target The directory to open (the caller checks access)
  * @param platform A Node `process.platform` value
+ * @param options `reveal` shows `target` selected in its folder instead of opening it
  * @returns Resolves once the command has started
  */
 export function launchFileManager(
   target: string,
   platform: string = process.platform,
+  options: { reveal?: boolean } = {},
 ): Promise<void> {
-  const spec = fileManagerCommand(platform, target);
+  const spec = options.reveal ? fileManagerRevealCommand(platform, target) : fileManagerCommand(platform, target);
   if (!spec) return Promise.reject(new Error(`Unsupported platform: ${platform}`));
   return new Promise((resolve, reject) => {
     const child = spawn(spec.command, spec.args, { detached: true, stdio: "ignore" });

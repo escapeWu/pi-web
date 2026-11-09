@@ -84,6 +84,7 @@ app/api/
   fork-chat-settings/route.ts      GET/PUT { extensions, mcp }: whether a fork chat's sessions load installed extensions / MCP built-ins (Settings › General); the fork-chat route reads it at every start
   upload-settings/route.ts         GET/PUT the per-file upload limit (1–100 MiB) this instance enforces; null hands it back to the environment
   cache-miss-notices/route.ts      GET/PUT pi's global showCacheMissNotices (Settings › General)
+  sidebar-settings/route.ts        GET/PUT the recent-sessions-per-project limit (1–10, default 5) the sidebar's groups show
   models/route.ts                  GET ?cwd= { models, modelList, defaultModel, … }
   models/enabled/route.ts          GET/PUT enabledModels switches
   models/default/route.ts          PUT default model / reasoning level for new sessions
@@ -215,6 +216,8 @@ lib/
   mcp-secrets.ts            pure secret classification and masking for MCP config values
   upload-limit.ts           client-safe: the 1–100 MiB upload bounds, the 50 MiB default and parsing shared by the route and Settings
   upload-preference.ts      the upload limit chosen in Settings, in pi-web-uploads.json; no file means the environment decides
+  recent-sessions-limit.ts  client-safe: the 1–10 bounds, the 5 default and the parsing of a group's recent-sessions limit
+  recent-sessions-preference.ts the limit chosen in Settings › Sidebar, in pi-web-recent-sessions.json; a missing file is the default
   mcp-add.ts                POST /api/mcp add's checks before it writes
   mcp-import.ts             pure paste importer (+ mcp-import-core/json/cli/links.ts)
   mcp-server-display.ts     client-safe display helpers for McpServerInfo (hidden-character escapes, labels)
@@ -280,6 +283,7 @@ hooks/
   useIsMobile.ts           responsive breakpoint
   usePageHidden.ts         HIDDEN_PAGE_GRACE_MS; true once the page has been hidden that long (file watches pause)
   useSessionUiState.ts     sidebar pins, archive, project order: optimistic writes in order, refetch on revision change
+  useSidebarSettings.ts    this instance's recent-sessions limit: /api/sidebar-settings, one shared GET, a save published at once
   useSidebarMotion.ts      the sidebar's fold and archive-view motion: phase, end fallback, reduced motion, what shows meanwhile
   useKeyboardShortcuts.ts  Esc stops the running agent unless a field or nearer handler took it; Ctrl+Alt+N
   useResizablePanel.ts     drag/keyboard panel size kept per key; persistClamp: false never saves a short window's clamp
