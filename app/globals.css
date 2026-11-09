@@ -2851,9 +2851,10 @@ span.token.table {
   .app-layout.layout-panel-left:not(.layout-chat-collapsed) .right-panel-container.right-panel-open:not(.right-panel-full-width) {
     border-right: 1px solid var(--border);
   }
+  /* The chat column's inline style sets its display. */
   .app-layout.layout-chat-collapsed .app-chat-column,
   .app-layout.layout-chat-collapsed .right-panel-resize-handle {
-    display: none;
+    display: none !important;
   }
   .app-layout.layout-chat-collapsed .right-panel-container.right-panel-open {
     flex: 1 1 auto;
