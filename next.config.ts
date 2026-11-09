@@ -36,6 +36,11 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   // `next dev` runs Turbopack and `npm run build` runs webpack.
   turbopack: {
+    // Pin the root: a package.json / lockfile in a parent folder (the home
+    // folder has one for pi's own install) otherwise moves the inferred
+    // workspace root there and the webpack build cannot resolve Next's
+    // built-in global-not-found module.
+    root: configDir,
     rules: {
       "**/mdast-util-gfm-autolink-literal/lib/index.js": { loaders: [gfmAutolinkEmailLoader] },
     },
