@@ -4,12 +4,10 @@ import { readAppIconPreference } from "@/lib/app-icon-preference";
 
 export const dynamic = "force-dynamic";
 
-export default function manifest(): MetadataRoute.Manifest {
-  // The icon is Settings › General's choice for this instance, read on every
-  // request (`force-dynamic`) rather than at build time.
+export function GET() {
   const icons = appIconFiles(readAppIconPreference());
   const appName = process.env.PI_WEB_APP_NAME?.trim() || "Pi Web";
-  return {
+  const manifest: MetadataRoute.Manifest = {
     id: "/",
     name: appName,
     short_name: appName,
@@ -36,4 +34,8 @@ export default function manifest(): MetadataRoute.Manifest {
       },
     ],
   };
+
+  return Response.json(manifest, {
+    headers: { "content-type": "application/manifest+json" },
+  });
 }

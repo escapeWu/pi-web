@@ -6,7 +6,7 @@
  */
 export const UPLOAD_MAX_FILE_MB_MIN = 1;
 export const UPLOAD_MAX_FILE_MB_MAX = 100;
-export const UPLOAD_MAX_FILE_MB_DEFAULT = 50;
+export const UPLOAD_MAX_FILE_MB_DEFAULT = 100;
 
 /** Where the effective limit comes from: this instance's setting, the environment, or the default. */
 export type UploadLimitSource = "setting" | "environment" | "default";

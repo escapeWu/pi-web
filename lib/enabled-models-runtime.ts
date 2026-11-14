@@ -16,6 +16,7 @@ import {
   type EnabledModelsView,
   type PatternResolution,
 } from "./enabled-models";
+import { getProjectTrustStatus } from "./project-trust";
 
 /**
  * SDK adapter for the pure `enabledModels` editor in `lib/enabled-models.ts`.
@@ -102,30 +103,15 @@ export async function resolveProviderGlobs(
   return globs;
 }
 
-/**
- * `catalog` is every model the runtime knows (`getModels()`), available or not.
- * An entry matching none of `models` but one of the catalog belongs to a
- * provider without a usable credential: it is marked `known`, so the panel
- * neither counts it stale nor lets `prune` delete it before the user signs
- * back in.
- */
 export async function buildEnabledModelsInput(
   patterns: string[] | undefined,
   models: readonly Model<Api>[],
-  options: { withProviderGlobs?: boolean; catalog?: readonly Model<Api>[] } = {},
+  options: { withProviderGlobs?: boolean } = {},
 ): Promise<EnabledModelsInput> {
-  const resolutions = await resolvePatternMatches(patterns ?? [], models);
-  const unmatched = resolutions.filter((resolution) => resolution.matched.length === 0);
-  if (options.catalog && unmatched.length > 0) {
-    const inCatalog = await resolvePatternMatches(unmatched.map((resolution) => resolution.pattern), options.catalog);
-    unmatched.forEach((resolution, index) => {
-      if (inCatalog[index].matched.length > 0) resolution.known = true;
-    });
-  }
   return {
     patterns,
     availableRefs: models.map(modelRef),
-    resolutions,
+    resolutions: await resolvePatternMatches(patterns ?? [], models),
     // Only an edit needs them; the read-only view never writes a pattern.
     ...(options.withProviderGlobs ? { providerGlobs: await resolveProviderGlobs(models) } : {}),
   };
@@ -223,6 +209,18 @@ export function displaySettingsPath(path: string): string {
   if (!home || !path.startsWith(home)) return path;
   const rest = path.slice(home.length);
   return rest === "" || rest.startsWith(sep) ? `~${rest}` : path;
+}
+
+/**
+ * The settings Settings › Models reads `enabledModels` from. pi creates a
+ * `SettingsManager` trusting the project unless told otherwise, so an untrusted
+ * folder's `.pi/settings.json` would otherwise shadow the global list here while
+ * its sessions ignore it. Trusted only by the folder's decision, as sessions are.
+ */
+export function createEnabledModelsSettingsManager(cwd: string, agentDir: string): SettingsManager {
+  return SettingsManager.create(cwd, agentDir, {
+    projectTrusted: getProjectTrustStatus(cwd, agentDir).trusted,
+  });
 }
 
 /**

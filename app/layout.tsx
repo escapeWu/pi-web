@@ -18,39 +18,18 @@ const notoSansMono = Noto_Sans_Mono({
 });
 
 export async function generateMetadata(): Promise<Metadata> {
-  // The favicon and the home-screen icon follow Settings › General's choice
-  // for this instance, so they are read per request rather than at build time.
   await connection();
   const icon = appIconFiles(readAppIconPreference());
   return {
     title: "Pi Web",
     description: "Pi Web interface for the pi coding agent",
     applicationName: "Pi Web",
-    manifest: "/manifest.webmanifest",
     icons: {
-      icon: [
-        {
-          url: icon.icon192,
-          sizes: "192x192",
-          type: "image/png",
-        },
-      ],
-      apple: [
-        {
-          url: icon.appleTouch,
-          sizes: "180x180",
-          type: "image/png",
-        },
-      ],
+      icon: [{ url: icon.icon192, sizes: "192x192", type: "image/png" }],
+      apple: [{ url: icon.appleTouch, sizes: "180x180", type: "image/png" }],
     },
-    appleWebApp: {
-      capable: true,
-      statusBarStyle: "black-translucent",
-      title: "Pi Web",
-    },
-    formatDetection: {
-      telephone: false,
-    },
+    appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "Pi Web" },
+    formatDetection: { telephone: false },
   };
 }
 
@@ -73,6 +52,7 @@ export default function RootLayout({
   return (
     <html lang="en" translate="no" className={`${notoSansMono.variable} notranslate`} suppressHydrationWarning>
       <head>
+        <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
         <meta name="google" content="notranslate" />
         <script
           dangerouslySetInnerHTML={{

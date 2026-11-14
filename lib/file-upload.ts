@@ -14,7 +14,7 @@ const UPLOAD_CONFLICT_STRATEGY_SET = new Set<string>(UPLOAD_CONFLICT_STRATEGIES)
 
 /**
  * The per-file limit this instance enforces, and where it came from: Settings ›
- * General's saved limit first, then `PI_WEB_UPLOAD_MAX_FILE_MB`, then 50 MiB.
+ * General's saved limit first, then `PI_WEB_UPLOAD_MAX_FILE_MB`, then 100 MiB.
  * The upload route also caps each batch at 100 MiB.
  */
 export function getUploadLimit(preferencePath?: string): UploadLimit {
@@ -85,27 +85,27 @@ export function inspectUploadTargets(directory: string, fileNames: string[]): Up
 }
 
 /** Keep the old entry intact until its complete replacement can be renamed over it. */
-export function replaceUploadFile(destination: string, bytes: Buffer): void {
-  const stat = fs.lstatSync(destination);
+export async function replaceUploadFile(destination: string, bytes: Buffer): Promise<void> {
+  const stat = await fs.promises.lstat(destination);
   if (!stat.isFile() || stat.isSymbolicLink()) {
     throw new Error("Cannot replace a directory or symbolic link");
   }
 
   // A private directory beside the destination keeps the rename on the same
   // filesystem and gives us ownership of the staging file, even on write failure.
-  const stagingDirectory = fs.mkdtempSync(path.join(path.dirname(destination), ".pi-upload-"));
+  const stagingDirectory = await fs.promises.mkdtemp(path.join(path.dirname(destination), ".pi-upload-"));
   const stagingFile = path.join(stagingDirectory, "upload");
   try {
-    fs.writeFileSync(stagingFile, bytes, { flag: "wx", mode: stat.mode & 0o777 });
-    // The mode above passes through the umask; the replacement keeps the original's.
-    fs.chmodSync(stagingFile, stat.mode & 0o777);
+    await fs.promises.writeFile(stagingFile, bytes, { flag: "wx", mode: stat.mode & 0o777 });
+    await fs.promises.chmod(stagingFile, stat.mode & 0o777);
     // The destination may have changed since the multipart upload was inspected.
+    // Check and rename synchronously so nothing runs between the two.
     const current = fs.lstatSync(destination);
     if (!current.isFile() || current.isSymbolicLink()) {
       throw new Error("Cannot replace a directory or symbolic link");
     }
     fs.renameSync(stagingFile, destination);
   } finally {
-    fs.rmSync(stagingDirectory, { recursive: true, force: true });
+    await fs.promises.rm(stagingDirectory, { recursive: true, force: true });
   }
 }

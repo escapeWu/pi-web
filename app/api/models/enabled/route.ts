@@ -1,6 +1,6 @@
 import { stat } from "fs/promises";
 import { resolve } from "path";
-import { getAgentDir, SettingsManager, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ModelRuntime, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import {
   clearEnabledModels,
@@ -15,6 +15,7 @@ import {
 import {
   buildEnabledModelsInput,
   buildEnabledModelsView,
+  createEnabledModelsSettingsManager,
   customProviderIds,
   modelRef,
   readEnabledModelsSettings,
@@ -43,14 +44,14 @@ async function loadContext(cwd: string): Promise<RequestContext> {
   return {
     modelRuntime,
     models: await modelRuntime.getAvailable(),
-    settingsManager: SettingsManager.create(cwd, agentDir),
+    settingsManager: createEnabledModelsSettingsManager(cwd, agentDir),
     paths: { cwd, agentDir },
   };
 }
 
 async function buildView(context: RequestContext): Promise<EnabledModelsView> {
   const { patterns, scope, path } = readEnabledModelsSettings(context.settingsManager, context.paths);
-  const input = await buildEnabledModelsInput(patterns, context.models, { catalog: context.modelRuntime.getModels() });
+  const input = await buildEnabledModelsInput(patterns, context.models);
   const providerNames = new Map(
     context.modelRuntime.getProviders().map((provider) => [provider.id, provider.name]),
   );
@@ -212,10 +213,7 @@ export async function PUT(req: Request) {
       );
     }
 
-    const input = await buildEnabledModelsInput(patterns, context.models, {
-      withProviderGlobs: true,
-      catalog: context.modelRuntime.getModels(),
-    });
+    const input = await buildEnabledModelsInput(patterns, context.models, { withProviderGlobs: true });
     let edit;
     if (op === "clear") {
       edit = clearEnabledModels(input);

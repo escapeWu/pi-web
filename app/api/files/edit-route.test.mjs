@@ -79,6 +79,17 @@ test("refuses to overwrite a file that changed since it was opened, unless told 
   assert.equal(fs.readFileSync(file, "utf8"), "mine\n");
 });
 
+test("concurrent saves from the same version allow only one write", async () => {
+  const { file } = fixture();
+  const { version } = await (await readForEdit(file)).json();
+  const responses = await Promise.all([
+    save(file, { content: "first replacement\n", baseVersion: version }),
+    save(file, { content: "second replacement, longer\n", baseVersion: version }),
+  ]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409]);
+  assert.equal(fs.readFileSync(file, "utf8"), "first replacement\n");
+});
+
 test("keeps the file's mode and a UTF-8 byte order mark", async () => {
   const { file } = fixture("\uFEFFwith bom\r\n");
   fs.chmodSync(file, 0o640);

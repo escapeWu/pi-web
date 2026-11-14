@@ -1,6 +1,9 @@
 import fs from "fs";
 import { fileVersion } from "./file-version";
 import { replaceUploadFile } from "./file-upload";
+import { serializeByKey } from "./key-serializer";
+
+const TEXT_SAVE_CHAINS = Symbol.for("pi-web:text-save-chains");
 
 /**
  * The file viewer's editor (Monaco) reads a whole text file and writes it back
@@ -64,7 +67,8 @@ export type SavedText = { ok: true; size: number; mtime: string; version: string
  * tab) answers 409 instead of being overwritten. `null` overwrites on purpose.
  * The caller has authorized `filePath` and resolved its links.
  */
-export function saveEditedText(filePath: string, content: string, baseVersion: string | null): SavedText | TextEditRefusal {
+export function saveEditedText(filePath: string, content: string, baseVersion: string | null): Promise<SavedText | TextEditRefusal> {
+  return serializeByKey(TEXT_SAVE_CHAINS, filePath, async () => {
   const stat = fs.lstatSync(filePath);
   if (!stat.isFile()) return refusal(400, "not-file", "Not a file");
   const current = fileVersion({ size: stat.size, mtime: stat.mtime.toISOString() });
@@ -76,10 +80,11 @@ export function saveEditedText(filePath: string, content: string, baseVersion: s
     return refusal(413, "too-large", `Files over ${TEXT_EDIT_MAX_BYTES / (1024 * 1024)}MB cannot be saved here`);
   }
   // Written beside the file and renamed over it: a failed write never leaves half a file.
-  replaceUploadFile(filePath, bytes);
+  await replaceUploadFile(filePath, bytes);
   const saved = fs.statSync(filePath);
   const mtime = saved.mtime.toISOString();
   return { ok: true, size: saved.size, mtime, version: fileVersion({ size: saved.size, mtime })! };
+  });
 }
 
 /** The save request's body: `{ content, baseVersion }`, `baseVersion` a version string or null. */

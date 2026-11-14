@@ -736,7 +736,7 @@ test("the Debug button only toggles its panel, left of the session stats", () =>
   assert.match(button, /marginLeft: mobile \? 0 : "auto"/);
   const stats = between(shellSource, "const renderSessionStatsButton = (mobile: boolean) => {", "const renderDebugButton");
   assert.match(stats, /\n\s*marginLeft: 0,/);
-  assert.match(shellSource, /marginLeft: !mobile && !showChat && !liveServersShown \? "auto" : 0,/);
+  assert.match(shellSource, /marginLeft: !mobile && !leading && !showChat && !liveServersShown \? "auto" : 0,/);
   // Phones: before the stats on a wide one, in the "more" overlay on a narrow one.
   assert.match(shellSource, /\{!isNarrowMobile && renderChatToolbarActions\(true\)\}\s*\{!isNarrowMobile && renderDebugButton\(true\)\}\s*\{renderSessionStatsButton\(true\)\}/);
   assert.match(shellSource, /\{renderChatToolbarActions\(true\)\}\s*\{renderDebugButton\(true\)\}\s*<\/div>/);
