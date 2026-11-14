@@ -36,7 +36,7 @@ function put(body, headers = { host: "localhost", "Content-Type": "application/j
 }
 
 test("saves the upload limit for this instance, and the default as no file", async () => {
-  assert.deepEqual(await (await GET()).json(), { maxFileMb: 50, source: "default", min: 1, max: 100 });
+  assert.deepEqual(await (await GET()).json(), { maxFileMb: 100, source: "default", min: 1, max: 100 });
 
   const saved = await put({ maxFileMb: 25 });
   assert.equal(saved.status, 200);
@@ -45,7 +45,7 @@ test("saves the upload limit for this instance, and the default as no file", asy
   assert.deepEqual(await (await GET()).json(), { maxFileMb: 25, source: "setting", min: 1, max: 100 });
 
   // null hands the limit back to the environment and the default.
-  assert.deepEqual(await (await put({ maxFileMb: null })).json(), { maxFileMb: 50, source: "default", min: 1, max: 100 });
+  assert.deepEqual(await (await put({ maxFileMb: null })).json(), { maxFileMb: 100, source: "default", min: 1, max: 100 });
   await assert.rejects(readFile(preferencePath, "utf8"), { code: "ENOENT" });
 });
 
