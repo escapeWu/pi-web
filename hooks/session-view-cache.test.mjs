@@ -38,6 +38,7 @@ function setup() {
       ["b2", assistant("branch-two")],
     ],
     leafChange: null,
+    prompts: [],
   };
 
   const context = (slice, hasMore, turnsBefore) => ({
@@ -59,9 +60,13 @@ function setup() {
     emit(event) { this.readyState = 1; this.onmessage?.({ data: JSON.stringify(event) }); }
   };
 
-  globalThis.fetch = async (requestUrl) => {
+  globalThis.fetch = async (requestUrl, init) => {
     const url = new URL(requestUrl, "http://pi.test");
     if (url.pathname.startsWith("/api/models")) return json({ models: {}, modelList: [] });
+    if (url.pathname === "/api/agent/A" && init?.body) {
+      server.prompts.push(JSON.parse(init.body));
+      return json({ success: true, data: null });
+    }
     if (url.pathname === "/api/sessions/A") {
       const start = Math.max(0, server.entries.length - 2);
       const ids = server.entries.map(([id]) => id).join(",");
@@ -90,17 +95,28 @@ function setup() {
     return json({ success: true, data: null });
   };
 
-  const mount = async () => {
+  const mount = async (extraProps = {}) => {
     const hook = renderHook(useAgentSession, {
       session: { id: "A", cwd: "/project", path: "/A.jsonl", name: "A" },
       newSessionCwd: null,
       newSessionDraftKey: null,
       t: (key) => key,
       onBranchDataChange: (_tree, _leaf, change) => { server.leafChange = change; },
+      ...extraProps,
     });
     const flush = async () => { await settle(); hook.flush(); };
     await flush();
     return { hook, flush };
+  };
+
+  const connect = async () => {
+    for (const source of sources) if (source.readyState === 0) source.emit({ type: "connected", sessionId: "A", isStreaming: false });
+    await settle();
+  };
+  const emit = async (event, hook) => {
+    sources.filter((source) => source.readyState === 1).at(-1)?.emit(event);
+    await settle();
+    hook?.flush();
   };
 
   const texts = (hook) => hook.result.messages.map((m) => (typeof m.content === "string" ? m.content : m.content[0]?.text));
@@ -110,7 +126,7 @@ function setup() {
     deleteSessionViewSnapshot("A");
   };
 
-  return { server, mount, texts, cleanup };
+  return { server, mount, connect, emit, texts, cleanup };
 }
 
 test("paging upward survives a session switch without corrupting cached entry alignment", async () => {
@@ -290,6 +306,72 @@ test("a snapshot cached while the first read is in flight does not blank the cha
     assert.deepEqual(env.texts(mounted.hook), ["three", "four"]);
     assert.deepEqual(mounted.hook.result.entryIds, ["e3", "e4"]);
     assert.deepEqual(getSessionViewSnapshot("A")?.entryIds, ["e3", "e4"]);
+  } finally {
+    mounted?.hook.unmount();
+    env.cleanup();
+  }
+});
+
+test("silent prompt runner dispatches slash command without adding a bubble or scrolling", async () => {
+  const env = setup();
+  let mounted;
+  let runner = null;
+  let promptSentCalls = 0;
+  try {
+    mounted = await env.mount({
+      onPromptRunnerChange: (next) => { runner = next; },
+      onPromptSent: () => { promptSentCalls += 1; },
+    });
+    assert.equal(typeof runner, "function");
+
+    const sending = runner("/memory-panel");
+    await settle();
+    mounted.hook.flush();
+    await env.connect();
+    await sending;
+    await mounted.flush();
+
+    assert.equal(promptSentCalls, 0);
+    assert.deepEqual(env.server.prompts, [{ type: "prompt", message: "/memory-panel" }]);
+    assert.deepEqual(env.texts(mounted.hook), ["three", "four"]);
+
+    await env.emit({ type: "prompt_done" }, mounted.hook);
+    await mounted.flush();
+
+    assert.deepEqual(env.texts(mounted.hook), ["three", "four"]);
+    assert.deepEqual(getSessionViewSnapshot("A")?.messages.map((m) => (typeof m.content === "string" ? m.content : m.content[0]?.text)), ["three", "four"]);
+  } finally {
+    mounted?.hook.unmount();
+    env.cleanup();
+  }
+});
+
+test("non-persisting slash command drops its unpersisted optimistic bubble on prompt_done while keeping paged history", async () => {
+  const env = setup();
+  let mounted;
+  try {
+    mounted = await env.mount();
+    await mounted.hook.result.loadContext("A", null, "e3");
+    await mounted.flush();
+    assert.deepEqual(env.texts(mounted.hook), ["one", "two", "three", "four"]);
+    assert.deepEqual(mounted.hook.result.entryIds, ["e1", "e2", "e3", "e4"]);
+
+    const sending = mounted.hook.result.handleSend("/memory-panel");
+    await settle();
+    mounted.hook.flush();
+    assert.deepEqual(env.texts(mounted.hook), ["one", "two", "three", "four", "/memory-panel"]);
+
+    await env.connect();
+    await sending;
+    await env.emit({ type: "prompt_done" }, mounted.hook);
+    await mounted.flush();
+
+    assert.deepEqual(env.texts(mounted.hook), ["one", "two", "three", "four"]);
+    assert.deepEqual(mounted.hook.result.entryIds, ["e1", "e2", "e3", "e4"]);
+    const cached = getSessionViewSnapshot("A");
+    assert.ok(cached);
+    assert.deepEqual(cached.messages.map((m) => (typeof m.content === "string" ? m.content : m.content[0]?.text)), ["one", "two", "three", "four"]);
+    assert.deepEqual(cached.entryIds, ["e1", "e2", "e3", "e4"]);
   } finally {
     mounted?.hook.unmount();
     env.cleanup();

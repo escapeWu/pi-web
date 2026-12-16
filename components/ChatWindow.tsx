@@ -426,6 +426,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const isStreaming = useStreamingSelector(streamingStore, selectIsStreaming);
   const hasStreamingContent = useStreamingSelector(streamingStore, selectHasStreamingContent);
   const getStreamingMessage = useCallback(() => streamingStore.getState().streamingMessage, [streamingStore]);
+  const handleExtensionStatusCommand = useCallback((command: string) => {
+    void handleSend(command, undefined, { silent: true });
+  }, [handleSend]);
   const sessionBusy = agentRunning || bashRunning;
   // An extension's dialog, panel or claimed web card waits on the person. In pi's TUI it holds the
   // keys meanwhile, so Esc is its own (cancel, or a long-lived component's own use) and never
@@ -1540,7 +1543,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             statuses={extensionStatuses}
             widgets={extensionWidgets}
             footer={extensionFooter}
-            onCommand={handleSend}
+            onCommand={handleExtensionStatusCommand}
             commandsDisabled={sessionBusy}
           />
         </div>

@@ -728,13 +728,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         && entryIdsRef.current.length >= (d.context.entryIds ?? []).length,
       );
       shownRevisionRef.current = d.snapshotRevision ? { sid, revision: d.snapshotRevision } : null;
-      const persistedMessages = revisionUnchanged ? messagesRef.current : d.context.messages;
+      const dropTrailingOptimistic = revisionUnchanged
+        && messagesRef.current.length > entryIdsRef.current.length
+        && optimisticUserMessageKeyRef.current === null;
+      const unchangedMessages = dropTrailingOptimistic
+        ? messagesRef.current.slice(0, entryIdsRef.current.length)
+        : messagesRef.current;
+      const persistedMessages = revisionUnchanged ? unchangedMessages : d.context.messages;
       setData(revisionUnchanged
         ? {
             ...d,
             context: {
               ...d.context,
-              messages: messagesRef.current,
+              messages: unchangedMessages,
               entryIds: entryIdsRef.current,
               oldestEntryId: historyCursorRef.current,
               hasMore: hasEarlierMessagesRef.current,
@@ -744,12 +750,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : d);
       setActiveLeafId(d.leafId);
       if (revisionUnchanged) {
+        if (dropTrailingOptimistic) {
+          messagesRef.current = unchangedMessages;
+          setLiveUserEntryIds(new Map());
+          setMessages(unchangedMessages);
+        }
         // Refresh the cached snapshot with the newest leaf/tree/stats while
         // preserving the wider loaded window.
         setSessionViewSnapshot({
           sessionId: sid,
           revision: d.snapshotRevision!,
-          messages: messagesRef.current,
+          messages: unchangedMessages,
           entryIds: entryIdsRef.current,
           leafId: d.leafId,
           oldestEntryId: historyCursorRef.current,
@@ -1792,18 +1803,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
-  const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
+  const handleSend = useCallback(async (message: string, images?: AttachedImage[], sendOptions?: { silent?: boolean }) => {
+    const silent = sendOptions?.silent === true;
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
     const isBashCommand = !images?.length && trimmedMessage.startsWith("!");
     // A `!` command may run beside a run, as in pi's TUI; one at a time.
     if (bashRunningRef.current || (agentRunningRef.current && !isBashCommand)) {
+      if (silent) return;
       // pi's TUI says why a second command waits.
       if (bashRunningRef.current && isBashCommand) addNotice({ type: "warning", message: translate("chat.bashAlreadyRunning") });
       restoreSubmission(message, images, composerDraftKey);
       return;
     }
-    if (editEntryId) {
+    if (!silent && editEntryId) {
       // Navigate and prompt are two RPCs: a prompt rejected after navigating
       // keeps the new leaf until the server can apply both atomically.
       const entryId = editEntryId;
@@ -1845,20 +1858,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const savedViewIds = entryIdsRef.current;
     const lastEntryIdAtSend = savedViewIds.at(-1) ?? null;
     const sameTextAfterSend = countUserMessages(messagesRef.current.slice(savedViewIds.length), userKey);
-    setMessages((prev) => [...prev, userMsg]);
-    optimisticUserMessageKeyRef.current = userKey;
-    optimisticUserMessageRef.current = userMsg;
+    if (!silent) {
+      setMessages((prev) => [...prev, userMsg]);
+      optimisticUserMessageKeyRef.current = userKey;
+      optimisticUserMessageRef.current = userMsg;
+    }
     promptRunIdRef.current = promptRunId;
     agentRunningRef.current = true;
     setAgentRunning(true);
     setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
     dispatch({ type: "start" });
-    onPromptSent?.();
+    if (!silent) onPromptSent?.();
 
     // A queued prompt (parked behind compaction, or queued into a run) is not a
     // sent message yet: the queue rows show it, and the transcript shows it when
     // the flush delivers it. Drop the optimistic bubble for it.
     const dropOptimisticUserMessage = () => {
+      if (silent) return;
       setMessages((prev) => {
         const index = prev.lastIndexOf(userMsg);
         return index === -1 ? prev : [...prev.slice(0, index), ...prev.slice(index + 1)];
@@ -1898,7 +1914,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           ...(piImages?.length ? { images: piImages } : {}),
         });
         if (queuedAck?.queued) dropOptimisticUserMessage();
-        promoteNewSession(1, message);
+        if (silent) promoteNewSession();
+        else promoteNewSession(1, message);
       } else if (session) {
         sentSessionId = session.id;
         await ensureEventsConnected(session.id);
@@ -1925,7 +1942,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // goes back only if the server never got it (settleUnconfirmedSend).
       // Nothing is sent again (#1432).
       if (!definitivelyRejected && sentSessionId) {
-        if (landedPromptRunIdRef.current !== promptRunId) {
+        if (!silent && landedPromptRunIdRef.current !== promptRunId) {
           unconfirmedSendRef.current = {
             runId: promptRunId,
             sid: sentSessionId,
@@ -1945,13 +1962,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return;
       }
       rpcPromptPendingRef.current = false;
-      setMessages((prev) => withoutMessage(prev, userMsg));
+      if (!silent) setMessages((prev) => withoutMessage(prev, userMsg));
       // A folder that no longer exists never reached the model: the composer's
       // banner names it (translated) instead of the server's English notice.
       if (e instanceof AgentCommandError && e.missingCwd) setPromptMissingCwd(e.missingCwd);
       else addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
-      restoreSubmission(message, images, composerDraftKey);
-      optimisticUserMessageKeyRef.current = null;
+      if (!silent) {
+        restoreSubmission(message, images, composerDraftKey);
+        optimisticUserMessageKeyRef.current = null;
+      }
       // Rejection only describes this submission. Another tab or an event we
       // missed may still have a real run active for the same session, so keep
       // its SSE connection until server state says the wrapper is idle.
@@ -2649,7 +2668,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [loadSystemInfo, onSystemInfoLoaderChange]);
 
   useEffect(() => {
-    onPromptRunnerChange?.((message) => handleSend(message));
+    onPromptRunnerChange?.((message) => handleSend(message, undefined, { silent: true }));
     return () => onPromptRunnerChange?.(null);
   }, [handleSend, onPromptRunnerChange]);
 
