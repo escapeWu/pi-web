@@ -29,6 +29,8 @@ export interface ChatToolbarActions {
   changeLeaf(leafId: string | null): void;
   /** Starts the session if it has to, and loads its system prompt and tools. */
   loadSystemInfo(): Promise<void>;
+  /** Sends a prompt as the composer does: a slash command from the right panel's start page. */
+  submitPrompt(message: string): Promise<void>;
   /** The debug panel's read of the chat's stream and lease. */
   readDebugSnapshot(): DebugClientSession;
 }
@@ -50,6 +52,8 @@ export interface ChatToolbarFeed {
   changeLeaf(leafId: string | null): void;
   /** Loads the system prompt and tools unless a load is under way; `systemInfoLoading` while it runs. */
   loadSystemInfo(): void;
+  /** False when the chat is not there to take it (no session is open). */
+  submitPrompt(message: string): boolean;
   readonly debugSnapshotReader: (() => DebugClientSession) | null;
   /** An auto-named session's title, shown in Session info until the chat's stats next change. */
   renameSession(sessionId: string, name: string): void;
@@ -108,6 +112,14 @@ export function createChatToolbarFeed(): ChatToolbarFeed {
       }).finally(() => {
         if (systemInfoLoadId === loadId) update({ systemInfoLoading: false });
       });
+    },
+    submitPrompt(message) {
+      const submit = actions.submitPrompt;
+      if (!submit) return false;
+      void submit(message).catch((error) => {
+        console.error("Failed to send prompt:", error);
+      });
+      return true;
     },
     get debugSnapshotReader() {
       return actions.readDebugSnapshot ?? null;

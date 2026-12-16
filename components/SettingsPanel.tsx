@@ -500,6 +500,17 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
                 />
                 <span className="settings-send-mode-label">{t("settings.filesPlacementTab")}</span>
               </label>
+              <label className="settings-send-mode-option">
+                <input
+                  type="radio"
+                  name="files-placement"
+                  value="panel"
+                  checked={filesPlacement === "panel"}
+                  onChange={() => setFilesPlacement("panel")}
+                  className="sr-only"
+                />
+                <span className="settings-send-mode-label">{t("settings.filesPlacementPanel")}</span>
+              </label>
             </div>
           </div>
         </div>

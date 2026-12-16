@@ -326,6 +326,17 @@ several rounds through one `custom()`.
   opened only by an extension's own `custom()`. CONTRIBUTING's out-of-scope line
   names UI slots beyond an extension's web card.
 
+## Addendum: start page entries
+
+The right panel has a start page (opened by the strip's `+`, or shown when the panel has nothing
+else). A third message on the bus, `pi-web/v1/panel-entry { id, title, description?, command }`,
+lets an extension list one of its own commands there; the CLI ignores it, as the other two. It
+registers no module and opens nothing itself: a click sends `/<command>` to the session as a typed
+prompt, and the command opens its card by the claim above. Entries are shown only for commands pi
+registered in that session, so they follow every rule that removes the command (disabled,
+untrusted, Chat only, a side chat). This changes the ADR's "only an extension's own `custom()`
+opens a tab" in one respect: the person can now start that command from the panel.
+
 ## Consequences
 
 - CONTRIBUTING: the "plugin or UI-slot system" example becomes "UI slots beyond

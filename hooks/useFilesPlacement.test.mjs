@@ -61,9 +61,9 @@ function fixture({ initial = {}, blocked = false, server = false } = {}) {
   };
 }
 
-test("only a saved \"tab\" moves the files out from under the sessions", () => {
+test("only a saved \"tab\" or \"panel\" moves the files out from under the sessions", () => {
   const store = fixture();
-  for (const [raw, expected] of [[null, "below"], ["below", "below"], ["tab", "tab"], ["Tab", "below"], ["", "below"]]) {
+  for (const [raw, expected] of [[null, "below"], ["below", "below"], ["tab", "tab"], ["panel", "panel"], ["Panel", "below"], ["Tab", "below"], ["", "below"]]) {
     assert.equal(store.parseFilesPlacement(raw), expected, String(raw));
   }
   assert.equal(store.FILES_PLACEMENT_STORAGE_KEY, KEY);

@@ -91,6 +91,8 @@ import {
   revokeImagePreview,
 } from "@/lib/composer-images";
 import type { AttachedImage } from "@/lib/composer-images";
+import type { ComposerUsage as ComposerUsageInfo } from "@/lib/composer-usage";
+import { ComposerUsage } from "./ComposerUsage";
 export type { AttachedImage };
 export { filterModelOptions } from "./ModelSelector";
 
@@ -126,6 +128,8 @@ interface Props {
   defaultModel?: { provider: string; modelId: string } | null;
   /** Saves a model as the default for new sessions and selects it here. */
   onSetDefaultModel?: (provider: string, modelId: string) => void;
+  /** The footer's cache hit rate and context ring; not drawn on a phone, nor without it. */
+  usage?: ComposerUsageInfo | null;
   onCompact?: () => void;
   onAbortCompaction?: () => void;
   isCompacting?: boolean;
@@ -454,7 +458,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 // chat around it re-renders through both.
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
-  defaultModel, onSetDefaultModel,
+  defaultModel, onSetDefaultModel, usage,
   onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
@@ -2732,6 +2736,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
 
           {/* spacer */}
           {!isMobile && <div style={{ flex: 1 }} />}
+          {!isMobile && usage && <ComposerUsage usage={usage} />}
 
           {/* RIGHT: thinking + tools preset + compact + sound (idle) | Stop + sound (streaming) */}
           <div ref={controlsMenuRef} style={{

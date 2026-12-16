@@ -10,6 +10,8 @@ import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 
 export const WEB_CARD_CHANNEL = "pi-web/v1/tool-card";
 export const WEB_CLAIM_CHANNEL = "pi-web/v1/claim-ui";
+/** An entry for the right panel's start page: a title that runs one of the extension's own commands. */
+export const WEB_PANEL_ENTRY_CHANNEL = "pi-web/v1/panel-entry";
 
 /** A card module is one self-contained file; bigger than this is refused. */
 export const WEB_CARD_MAX_BYTES = 2 * 1024 * 1024;
@@ -51,6 +53,43 @@ export type WebCardClaim =
     props?: () => unknown;
     onMessage?: (message: unknown) => void;
   };
+
+/**
+ * `pi-web/v1/panel-entry { id, title, description?, command }`: what an extension lists on the
+ * right panel's start page. Clicking it runs `/<command>` in the session, the same prompt a
+ * person types, so the command opens its own card (`claim-ui` with `placement: "panel"`). It
+ * lists nothing the session lacks: an entry whose command pi did not register is not shown.
+ */
+export type PanelEntry = { id: string; title: string; description?: string; command: string };
+
+const PANEL_ENTRY_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
+const PANEL_ENTRY_TITLE_MAX = 40;
+const PANEL_ENTRY_DESCRIPTION_MAX = 120;
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
+
+export function parsePanelEntryMessage(data: unknown): PanelEntry | null {
+  if (!data || typeof data !== "object") return null;
+  const { id, title, description, command } = data as { id?: unknown; title?: unknown; description?: unknown; command?: unknown };
+  if (typeof id !== "string" || !PANEL_ENTRY_ID_PATTERN.test(id)) return null;
+  if (typeof command !== "string" || !PANEL_ENTRY_ID_PATTERN.test(command)) return null;
+  if (typeof title !== "string") return null;
+  const shownTitle = title.trim();
+  if (shownTitle.length === 0 || shownTitle.length > PANEL_ENTRY_TITLE_MAX || CONTROL_CHARACTERS.test(shownTitle)) return null;
+  if (description === undefined) return { id, title: shownTitle, command };
+  if (typeof description !== "string") return null;
+  const shownDescription = description.trim();
+  if (shownDescription.length > PANEL_ENTRY_DESCRIPTION_MAX || CONTROL_CHARACTERS.test(shownDescription)) return null;
+  return shownDescription ? { id, title: shownTitle, description: shownDescription, command } : { id, title: shownTitle, command };
+}
+
+/** The entries whose command the session has, in the start page's order: by title, then id. */
+export function resolvePanelEntries(entries: ReadonlyMap<string, PanelEntry>, commandNames: Iterable<string>): PanelEntry[] {
+  if (entries.size === 0) return [];
+  const commands = new Set(commandNames);
+  return [...entries.values()]
+    .filter((entry) => commands.has(entry.command))
+    .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+}
 
 export function isWebCardToolName(value: unknown): value is string {
   return typeof value === "string" && TOOL_NAME_PATTERN.test(value);
@@ -99,6 +138,7 @@ export function parseClaimMessage(data: unknown): WebCardClaim | null {
  */
 export class WebPluginHost {
   private readonly registrations = new Map<string, string>();
+  private readonly panelEntries = new Map<string, PanelEntry>();
   private claimHandler: ((claim: WebCardClaim) => void) | null = null;
 
   constructor(bus: WebPluginEventBus) {
@@ -110,6 +150,10 @@ export class WebPluginHost {
       const claim = parseClaimMessage(data);
       if (claim) this.claimHandler?.(claim);
     });
+    bus.on(WEB_PANEL_ENTRY_CHANNEL, (data) => {
+      const entry = parsePanelEntryMessage(data);
+      if (entry) this.panelEntries.set(entry.id, entry);
+    });
   }
 
   onClaim(handler: ((claim: WebCardClaim) => void) | null): void {
@@ -118,6 +162,10 @@ export class WebPluginHost {
 
   getRegistrations(): ReadonlyMap<string, string> {
     return this.registrations;
+  }
+
+  getPanelEntries(): ReadonlyMap<string, PanelEntry> {
+    return this.panelEntries;
   }
 }
 

@@ -96,4 +96,6 @@ export default function buddy(pi: ExtensionAPI) {
       }
     },
   });
+  // Pi Web: list the command on the right panel's start page (the CLI ignores the message).
+  pi.events.emit("pi-web/v1/panel-entry", { id: "buddy", title: "Pi Buddy", description: "Visit the railway station", command: "buddy" });
 }

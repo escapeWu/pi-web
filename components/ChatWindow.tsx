@@ -53,6 +53,7 @@ import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } 
 import { CustomUiKeyInput } from "./CustomUiKeyInput";
 import { createLongLivedUiFeed, type LongLivedUiFeed } from "@/lib/long-lived-ui-feed";
 import { createChatToolbarFeed, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
+import { composerUsage } from "@/lib/composer-usage";
 import { PluginUiCard, showsPluginUiCard } from "./PluginUiCard";
 import { useI18n } from "@/hooks/useI18n";
 import { phaseLabel } from "@/lib/chat-phase-label";
@@ -367,6 +368,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     onSystemPromptChange: (prompt: string | null) => toolbarFeed.set({ systemPrompt: prompt }),
     onSystemToolsChange: (tools: ToolEntry[] | null) => toolbarFeed.set({ systemTools: tools }),
     onSystemInfoLoaderChange: (loader: (() => Promise<void>) | null) => toolbarFeed.setActions({ loadSystemInfo: loader ?? undefined }),
+    onPromptRunnerChange: (run: ((message: string) => Promise<void>) | null) => toolbarFeed.setActions({ submitPrompt: run ?? undefined }),
     onDebugSnapshotReaderChange: (reader: (() => DebugClientSession) | null) => toolbarFeed.setActions({ readDebugSnapshot: reader ?? undefined }),
   }));
   useEffect(() => {
@@ -779,6 +781,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     : null;
   const sessionStatsRef = useRef(sessionStats);
   sessionStatsRef.current = sessionStats;
+  // The composer footer's cache hit rate and context ring: one object per change of either.
+  const usage = useMemo(() => composerUsage(sessionStats, contextUsage), [sessionStats, contextUsage]);
   useEffect(() => {
     toolbarFeed.set({ sessionStats: sessionStatsRef.current });
   }, [statsKey, toolbarFeed]);
@@ -1024,6 +1028,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       modelSwitching={modelSwitching}
       defaultModel={defaultModel}
       onSetDefaultModel={handleSetDefaultModel}
+      usage={usage}
       onCompact={session || isNew ? handleCompact : undefined}
       onAbortCompaction={handleAbortCompaction}
       isCompacting={isCompacting}

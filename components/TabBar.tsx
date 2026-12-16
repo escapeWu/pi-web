@@ -11,8 +11,11 @@ export interface Tab {
   id: string;
   label: string;
   filePath: string;
-  /** No kind: a file. `extension`: a long-lived extension UI (LongLivedUiTab). */
-  kind?: "terminal" | "agent" | "side" | "extension";
+  /**
+   * No kind: a file. `extension`: a long-lived extension UI (LongLivedUiTab). `files`, `home` and
+   * `context` are the panel's own views: the file browser, the start page and the context view.
+   */
+  kind?: "terminal" | "agent" | "side" | "extension" | "files" | "home" | "context";
   closing?: boolean;
   sourceSessionId?: string | null;
   initialDisplayMode?: FileViewerDisplayMode;
@@ -30,9 +33,11 @@ interface Props {
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onReorderTab?: (source: string, target: string, after: boolean) => void;
+  /** A + after the last tab: opens the start page. */
+  onNewTab?: () => void;
 }
 
-export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTab }: Props) {
+export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTab, onNewTab }: Props) {
   const { t } = useI18n();
   const [hoveredClose, setHoveredClose] = useState<string | null>(null);
   // The strip has no scrollbar (globals.css): a vertical wheel scrolls it
@@ -156,6 +161,18 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTa
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7z" />
                 </svg>
+              ) : tab.kind === "files" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+              ) : tab.kind === "home" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" />
+                </svg>
+              ) : tab.kind === "context" ? (
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" />
+                </svg>
               ) : getFileIcon(tab.label, 13)}
             </span>
             <span
@@ -199,6 +216,19 @@ export function TabBar({ tabs, activeTabId, onSelectTab, onCloseTab, onReorderTa
           </div>
         );
       })}
+      {onNewTab && (
+        <button
+          type="button"
+          className="tabbar-new-button"
+          onClick={onNewTab}
+          title={t("panel.newTab")}
+          aria-label={t("panel.newTab")}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+        </button>
+      )}
     </div>
   );
 }

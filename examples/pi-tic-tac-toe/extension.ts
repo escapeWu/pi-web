@@ -109,5 +109,8 @@ export default function ticTacToe(pi: ExtensionAPI) {
     },
   });
 
+  // Pi Web: list the command on the right panel's start page (the CLI ignores the message).
+  pi.events.emit("pi-web/v1/panel-entry", { id: "tic-tac-toe", title: "Tic-tac-toe", description: "Play against the agent", command: "tic-tac-toe" });
+
   hintOnce(pi, "pi-tic-tac-toe", "pi-tic-tac-toe is installed: run /tic-tac-toe to play the agent.");
 }

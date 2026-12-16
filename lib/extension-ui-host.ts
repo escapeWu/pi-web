@@ -16,9 +16,11 @@ import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepar
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
 import {
   rememberWebCards,
+  resolvePanelEntries,
   resolveWebCardModule,
   resolveWebCards,
   WebPluginHost,
+  type PanelEntry,
   type WebCard,
   type WebCardClaim,
   type WebCardModuleRef,
@@ -103,6 +105,8 @@ export interface ExtensionUiHostOptions {
   /** False once the session is closed: a request then fails at once. */
   isAlive(): boolean;
   getAllTools(): ToolInfo[];
+  /** The invocation names of the session's extension commands, for the start page's entries. */
+  commandNames?(): string[];
   /** The tool a running call belongs to, for a tool card's claim. */
   toolNameOfCall(toolCallId: string): string | undefined;
   /** The extension command running in this session right now (`commandPromptScope`), if any. */
@@ -531,6 +535,22 @@ export class ExtensionUiHost {
   getWebCards(): Map<string, WebCard> {
     if (!this.options.webPlugins) return new Map();
     return resolveWebCards(this.options.webPlugins.getRegistrations(), this.options.getAllTools());
+  }
+
+  /**
+   * What the session's extensions list on the right panel's start page: each entry whose command
+   * pi registered (`pi-web/v1/panel-entry`).
+   */
+  getPanelEntries(): PanelEntry[] {
+    const host = this.options.webPlugins;
+    if (!host) return [];
+    let names: string[];
+    try {
+      names = this.options.commandNames?.() ?? [];
+    } catch {
+      names = [];
+    }
+    return resolvePanelEntries(host.getPanelEntries(), names);
   }
 
   rememberCwdWebCards(): void {

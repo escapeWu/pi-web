@@ -1,6 +1,7 @@
 "use client";
 
 import type { MessageKey } from "@/lib/i18n/types";
+import { createPortal } from "react-dom";
 import { useEffect, useImperativeHandle, useLayoutEffect, useState, useCallback, useMemo, useRef, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref, type RefObject, type UIEvent as ReactUIEvent } from "react";
 import type { SessionInfo } from "@/lib/types";
 import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib/session-family";
@@ -240,6 +241,15 @@ export interface SelectSessionOptions {
   keepSidebarOpen?: boolean;
 }
 
+/**
+ * Draws its children where the file browser is shown: in place (`host` undefined), or into the
+ * right panel's host element, which is not there yet (null) until the page has rendered it.
+ */
+function FilesPortal({ host, children }: { host: HTMLElement | null | undefined; children: ReactNode }) {
+  if (host === undefined) return <>{children}</>;
+  return host ? createPortal(children, host) : null;
+}
+
 interface Props {
   selectedSessionId: string | null;
   onSelectSession: (session: SessionInfo, isRestore?: boolean, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => void;
@@ -271,6 +281,18 @@ interface Props {
   onFileEntryMoved?: (from: string, to: string) => void;
   onFileEntryDeleted?: (path: string) => void;
   onOpenTerminal?: (cwd: string) => void;
+  /**
+   * Where the file browser is drawn when the setting puts it in the right panel (desktop): the
+   * panel's host element, null until the page has it. The browser stays this component's, so
+   * its tree, search and uploads keep their state; it is drawn there through a portal.
+   */
+  filesHost?: HTMLElement | null;
+  /** The panel shows the file browser now: what `filesShown` means for its focus requests. */
+  filesTabActive?: boolean;
+  /** Something asked for the files (a project's "Open in Files"): the page shows the panel's files tab. */
+  onRevealFiles?: () => void;
+  /** How many files the working tree has changed, for the panel's files tab. */
+  onFilesChangesCount?: (count: number) => void;
   explorerRefreshKey?: number;
   onExplorerRefresh?: () => void;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
@@ -529,7 +551,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, filesHost, filesTabActive, onRevealFiles, onFilesChangesCount, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
@@ -584,7 +606,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // way (useFilesPlacement's server snapshot).
   const filesPlacement = useFilesPlacement();
   const stacked = !isMobile && filesPlacement === "below";
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("sessions");
+  // The file browser in the right panel (desktop): this sidebar then shows sessions alone, with
+  // the brand where the tabs were, and draws the browser through a portal into the panel.
+  const filesInPanel = !isMobile && filesPlacement === "panel";
+  const [chosenSidebarTab, setSidebarTab] = useState<SidebarTab>("sessions");
+  const sidebarTab: SidebarTab = filesInPanel ? "sessions" : chosenSidebarTab;
   const [filesCollapsed, setFilesCollapsed] = useState(false);
   const sessionsTabRef = useRef<HTMLButtonElement>(null);
   const filesTabRef = useRef<HTMLButtonElement>(null);
@@ -1645,10 +1671,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // one (the archive view, the search's fallback) leaves the saved tab as it
   // is, for the tabs layout and phones.
   const switchTab = useCallback((tab: SidebarTab) => {
-    if (stacked) return;
+    if (stacked || filesInPanel) return;
     setSidebarTab(tab);
     saveSidebarTab(tab);
-  }, [stacked]);
+  }, [filesInPanel, stacked]);
 
   // Every fold and unfold goes through here (the toggle, revealFiles, the
   // file search, changes and upload keys, a file manager error), and moves;
@@ -2458,9 +2484,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const revealFiles = useCallback((focusTarget: "project-button" | "project-list" | "file-search") => {
     filesFocusRef.current = focusTarget;
     setFilesFocusRequest((count) => count + 1);
-    if (stacked) setFilesSectionCollapsed(false);
+    if (filesInPanel) onRevealFiles?.();
+    else if (stacked) setFilesSectionCollapsed(false);
     else switchTab("files");
-  }, [setFilesSectionCollapsed, stacked, switchTab]);
+  }, [filesInPanel, onRevealFiles, setFilesSectionCollapsed, stacked, switchTab]);
 
   // "Open in Files" of another project is a deliberate project switch, the
   // same as choosing it in the files' project list.
@@ -2485,7 +2512,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // the request counter runs it all the same. An unfolding section is not
   // shown yet: its button is still below the sidebar's edge, where the
   // project menu would be placed.
-  const filesShown = stacked ? filesFold.open : sidebarTab === "files";
+  const filesShown = filesInPanel ? filesTabActive === true : stacked ? filesFold.open : sidebarTab === "files";
   useEffect(() => {
     const target = filesFocusRef.current;
     if (!target || !filesShown) return;
@@ -2704,6 +2731,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   } as const;
 
   const explorerCwd = selectedCwd ?? selectedCwdProp ?? null;
+  const reportedChangesCount = explorerCwd ? changesCount : 0;
+  useEffect(() => {
+    onFilesChangesCount?.(reportedChangesCount);
+  }, [onFilesChangesCount, reportedChangesCount]);
   const changedFilesTitle = explorerCwd && changesCount > 0 ? t("sidebar.changedFiles", { count: changesCount }) : undefined;
   // The changes view's key turns disabled once nothing is changed (a
   // commit, a revert), under a keyboard user too. The browser blurs it to
@@ -2730,7 +2761,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // What the toolbar row's widths depend on: New's label, and the tabs (the
   // chosen tab's label is bolder, the files tab carries the count). The
   // brand's text reports its own changes (fitHeader).
-  const fitHeader = useHeaderFit(headerRef, (stacked
+  const fitHeader = useHeaderFit(headerRef, (stacked || filesInPanel
     ? ["below", t("sidebar.new")]
     : ["tabs", t("sidebar.tabSessions"), t("sidebar.tabFiles"), t("sidebar.new"), explorerCwd && changesCount > 0 ? changesCount : "", sidebarTab]
   ).join("\n"));
@@ -2859,8 +2890,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           there (the panel's anchor, the versions on a click), and the
           search is the sessions'. */}
       <div ref={headerRef} className="sidebar-header">
-        {stacked && <PiWebTitle onWidthChange={fitHeader} />}
-        {!stacked && (
+        {(stacked || filesInPanel) && <PiWebTitle onWidthChange={fitHeader} />}
+        {!stacked && !filesInPanel && (
           <div className="sidebar-tabs-list" role="tablist" aria-label={t("sidebar.tabsLabel")}>
             <button
               ref={sessionsTabRef}
@@ -2951,10 +2982,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       <div
         ref={sessionsPanelRef}
         id="session-sidebar-panel-sessions"
-        role={stacked ? "region" : "tabpanel"}
-        aria-label={stacked ? t("sidebar.tabSessions") : undefined}
-        aria-labelledby={stacked ? undefined : "session-sidebar-tab-sessions"}
-        hidden={!stacked && sidebarTab !== "sessions"}
+        role={stacked || filesInPanel ? "region" : "tabpanel"}
+        aria-label={stacked || filesInPanel ? t("sidebar.tabSessions") : undefined}
+        aria-labelledby={stacked || filesInPanel ? undefined : "session-sidebar-tab-sessions"}
+        hidden={!stacked && !filesInPanel && sidebarTab !== "sessions"}
         className="sidebar-panel sidebar-sessions-panel"
         onScrollCapture={rememberScroll}
       >
@@ -3068,13 +3099,14 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       {/* Files: the project and worktree in use, and its files. A tab's
           panel, or the section below the sessions, under a header row of its
           own that folds it (only that row then shows, at the bottom). */}
+      <FilesPortal host={filesInPanel ? filesHost ?? null : undefined}>
       <div
         ref={filesPanelRef}
         id="session-sidebar-panel-files"
-        role={stacked ? "region" : "tabpanel"}
-        aria-label={stacked ? t("sidebar.tabFiles") : undefined}
-        aria-labelledby={stacked ? undefined : "session-sidebar-tab-files"}
-        hidden={!stacked && sidebarTab !== "files"}
+        role={stacked || filesInPanel ? "region" : "tabpanel"}
+        aria-label={stacked || filesInPanel ? t("sidebar.tabFiles") : undefined}
+        aria-labelledby={stacked || filesInPanel ? undefined : "session-sidebar-tab-files"}
+        hidden={!stacked && !filesInPanel && sidebarTab !== "files"}
         className="sidebar-panel sidebar-files-panel"
         onScrollCapture={rememberScroll}
         onTransitionEnd={(event) => { if (event.target === event.currentTarget && event.propertyName === "height") endFilesFold(); }}
@@ -3176,6 +3208,17 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                 {refreshButton}
                 {ignoredFilesButton("sidebar-files-views-start")}
                 {changesButton}
+                {filesInPanel && (
+                  <ToolbarIconButton
+                    onClick={() => setFileSearchOpen((open) => !open)}
+                    disabled={!explorerCwd}
+                    title={t("sidebar.searchFiles")}
+                    expanded={fileSearchOpen}
+                    controls="file-search-input"
+                  >
+                    <SearchIcon size={keyIconSize} />
+                  </ToolbarIconButton>
+                )}
               </div>
             )}
           </div>
@@ -3214,6 +3257,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           regionClassName="sidebar-files-toast-region"
         />
       </div>
+      </FilesPortal>
 
       <SidebarMenu
         open={menu !== null}

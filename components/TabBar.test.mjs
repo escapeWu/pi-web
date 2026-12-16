@@ -50,3 +50,22 @@ test("overflowing tabs keep the whole bar: the strip has no scrollbar", () => {
     assert.equal(tab["align-items"], "center");
   }
 });
+
+test("the panel's own views have tabs, and the + after the last one shows only when it can open the start page", () => {
+  const views = [
+    { id: "panel:files", label: "Files 3", filePath: "Files", kind: "files" },
+    { id: "panel:home", label: "Start", filePath: "Start", kind: "home" },
+    { id: "panel:context", label: "Context", filePath: "Context", kind: "context" },
+  ];
+  const render = (onNewTab) => renderToStaticMarkup(React.createElement(I18nProvider, null,
+    React.createElement(TabBar, { tabs: views, activeTabId: "panel:files", onSelectTab() {}, onCloseTab() {}, onNewTab })));
+  const html = render(() => {});
+  assert.equal(styles(html, "tab").length, 3);
+  assert.match(html, /aria-label="Files 3"/);
+  // Each view has an icon of its own (13px; the close cross is 11px), and the + has one.
+  assert.equal((html.match(/<svg width="13" height="13"/g) ?? []).length, 3 + 1);
+  assert.match(html, /<button type="button" class="tabbar-new-button" title="New tab" aria-label="New tab">/);
+  assert.doesNotMatch(render(undefined), /tabbar-new-button/);
+  const css = readFileSync(new URL("../app/right-panel.css", import.meta.url), "utf8");
+  assert.match(css, /\.tabbar-new-button \{\s*position: sticky;\s*right: 0;/);
+});

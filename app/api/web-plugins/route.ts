@@ -4,7 +4,7 @@ import { isWebCardToolName, readWebCardModule, recalledWebCards, type WebCard, t
 
 export const dynamic = "force-dynamic";
 
-// GET /api/web-plugins?session=<id>&cwd=<cwd>             the session's web cards (ADR 0008)
+// GET /api/web-plugins?session=<id>&cwd=<cwd>             the session's web cards, and the start page's entries (ADR 0008)
 // GET /api/web-plugins?session=<id>&cwd=<cwd>&tool=<name> one card's module, as the browser runs it
 // GET /api/web-plugins?session=<id>&request=<id>          the module a command's open custom request named
 //
@@ -34,8 +34,11 @@ export async function GET(request: Request) {
   const tool = url.searchParams.get("tool");
 
   if (tool === null) {
+    // Entries are a live session's: they name commands, which a session read without a runtime lacks.
+    const sessionId = url.searchParams.get("session");
+    const entries = (sessionId ? getLiveRpcSession(sessionId) : undefined)?.ui.getPanelEntries() ?? [];
     return NextResponse.json(
-      { cards: Array.from(cards.keys()).sort() },
+      { cards: Array.from(cards.keys()).sort(), entries },
       { headers: { "Cache-Control": "no-store" } },
     );
   }

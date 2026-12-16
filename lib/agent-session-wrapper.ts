@@ -452,6 +452,7 @@ export class AgentSessionWrapper {
       emit: (event) => this.emitPiWeb(event),
       isAlive: () => this._alive,
       getAllTools: () => this.inner.getAllTools(),
+      commandNames: () => this.extensionCommandCandidates().map((command) => command.name),
       toolNameOfCall: (toolCallId) => {
         const toolName = (this.activeToolEvents.get(toolCallId)?.start as { toolName?: unknown } | undefined)?.toolName;
         return typeof toolName === "string" ? toolName : undefined;

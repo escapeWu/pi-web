@@ -1,0 +1,243 @@
+/* The right panel's own views: the + after its tabs, the start page (components/StartPanel.tsx),
+   the context view (components/ContextPanel.tsx) and the file browser's host. */
+
+/* Always in reach at the end of the strip, whatever it has scrolled to. */
+.tabbar-new-button {
+  position: sticky;
+  right: 0;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--top-bar-height);
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tabbar-new-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.tabbar-new-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+
+/* The file browser lives in the sidebar's component and is drawn here: the host fills the panel. */
+.right-panel-files-host {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+.right-panel-files-host[hidden] {
+  display: none;
+}
+
+.start-panel {
+  height: 100%;
+  overflow: auto;
+}
+.start-panel-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 28px 20px 32px;
+}
+.start-panel-heading {
+  margin: 0 0 8px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.start-panel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.start-card {
+  display: flex;
+  width: 100%;
+  min-height: 62px;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.start-card:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.start-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.start-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.start-card-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  color: var(--accent);
+}
+.start-card-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.start-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.start-card-description {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.context-panel {
+  height: 100%;
+  overflow: auto;
+}
+.context-panel-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 20px;
+}
+.context-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 8px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+}
+.context-section-head > span:last-child {
+  font-weight: 400;
+}
+.context-meter {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--bg-hover);
+}
+.context-meter > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.context-meter.is-warning > span {
+  background: var(--warning);
+}
+.context-meter.is-danger > span {
+  background: var(--danger);
+}
+.context-usage-line {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.context-prompt {
+  max-height: 46vh;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.context-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.context-tool {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.context-tool.is-inactive {
+  color: var(--text-dim);
+  opacity: 0.7;
+}
+.context-empty {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.context-reload {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.context-reload:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.context-reload:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* The composer footer's cache hit rate and context ring (components/ComposerUsage.tsx). */
+.composer-usage {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  margin-right: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.composer-usage-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}

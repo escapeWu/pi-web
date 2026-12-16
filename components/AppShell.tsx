@@ -5,6 +5,8 @@ import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, use
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
+import { useFilesPlacement } from "@/hooks/useFilesPlacement";
+import { usePanelEntries } from "@/hooks/usePanelEntries";
 import { OpenSessionContext } from "./open-session-context";
 import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl } from "./SessionSidebar";
 import { ChatWindow } from "./ChatWindow";
@@ -12,6 +14,7 @@ import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolb
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { TabBar, type Tab } from "./TabBar";
+import type { StartEntry } from "./StartPanel";
 import { LiveServersButton } from "./LiveServersButton";
 import { LongLivedUiTab } from "./LongLivedUiTab";
 import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
@@ -106,6 +109,8 @@ const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((mod)
 const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
 const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugPanel), { ssr: false });
 const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false });
+const StartPanel = dynamic(() => import("./StartPanel").then((mod) => mod.StartPanel), { ssr: false });
+const ContextPanel = dynamic(() => import("./ContextPanel").then((mod) => mod.ContextPanel), { ssr: false });
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -117,6 +122,11 @@ type AutoNameStatus =
 // app/globals.css: 36px, 44px on a phone or touch screen.
 const TOP_BAR_ICON_BUTTON_SIZE = "var(--top-bar-height)";
 const AGENT_PANEL_WIDTH = 420;
+// The right panel's own views: tab ids that cannot be a file's (`file:`), a session's (`agent:`) or a terminal's.
+const FILES_TAB_ID = "panel:files";
+const HOME_TAB_ID = "panel:home";
+const CONTEXT_TAB_ID = "panel:context";
+const PANEL_VIEW_TAB_IDS: readonly string[] = [FILES_TAB_ID, HOME_TAB_ID, CONTEXT_TAB_ID];
 // pi's built-in tools that never change a file; any other tool may (#1144).
 const READ_ONLY_TOOL_NAMES = new Set(PRESET_READ_ONLY);
 const TOOL_END_REFRESH_MS = 1000;
@@ -629,7 +639,23 @@ export function AppShell() {
     longLivedUiFeed?.getTabs ?? noLongLivedUiTabs,
     noLongLivedUiTabs,
   );
+  // The file browser in the panel (desktop setting): its tab, the host the sidebar draws it into,
+  // and the changed-files count the sidebar reports for the tab's label.
+  const filesPlacement = useFilesPlacement();
+  const filesInPanel = !isMobile && filesPlacement === "panel";
+  const [filesHost, setFilesHost] = useState<HTMLDivElement | null>(null);
+  const [filesTabClosed, setFilesTabClosed] = useState(false);
+  const [filesChangesCount, setFilesChangesCount] = useState(0);
+  const filesTabShown = filesInPanel && !filesTabClosed;
+  const [homeTabOpen, setHomeTabOpen] = useState(false);
+  const [contextTabOpen, setContextTabOpen] = useState(false);
   const panelTabs: Tab[] = orderPanelTabs([
+    ...(filesTabShown ? [{
+      id: FILES_TAB_ID,
+      label: filesChangesCount > 0 ? `${translate("sidebar.tabFiles")} ${filesChangesCount}` : translate("sidebar.tabFiles"),
+      filePath: translate("sidebar.tabFiles"),
+      kind: "files" as const,
+    }] : []),
     ...fileTabs,
     ...terminalTabs.map((tab) => ({
       id: tab.id,
@@ -654,7 +680,11 @@ export function AppShell() {
       filePath: tab.label || translate("chat.extensionPanel"),
       kind: "extension" as const,
     })),
+    ...(homeTabOpen ? [{ id: HOME_TAB_ID, label: translate("panel.start"), filePath: translate("panel.start"), kind: "home" as const }] : []),
+    ...(contextTabOpen ? [{ id: CONTEXT_TAB_ID, label: translate("panel.entry.context"), filePath: translate("panel.entry.context"), kind: "context" as const }] : []),
   ], panelTabOrder);
+  // With nothing chosen yet the panel shows its files tab, as the first tab it has.
+  const shownTabId = activeFileTabId ?? (filesTabShown ? FILES_TAB_ID : null);
   // A closed tab leaves the saved order, so reopening it appends it like any new tab.
   // A key that changes only with the ids, in JSON: a file tab's id holds its path, and a
   // path may hold any character a separator could be.
@@ -1388,6 +1418,36 @@ export function AppShell() {
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
 
+  // The panel's own views: shown (opened if closed) and selected, the panel with them.
+  const showPanelView = useCallback((id: string) => {
+    if (id === FILES_TAB_ID) setFilesTabClosed(false);
+    else if (id === HOME_TAB_ID) setHomeTabOpen(true);
+    else setContextTabOpen(true);
+    setActiveFileTabId(id);
+    setRightPanelOpen(true);
+    if (isMobile) setSidebarOpen(false);
+  }, [isMobile]);
+  const openFilesTab = useCallback(() => showPanelView(FILES_TAB_ID), [showPanelView]);
+  const openHomeTab = useCallback(() => showPanelView(HOME_TAB_ID), [showPanelView]);
+  const openContextTab = useCallback(() => {
+    showPanelView(CONTEXT_TAB_ID);
+    toolbarFeedRef.current?.loadSystemInfo();
+  }, [showPanelView]);
+
+  // Choosing the right panel for the files shows them there: the panel opens on its files tab
+  // unless something else is already shown (a restored terminal, say).
+  const activeFileTabIdRef = useRef(activeFileTabId);
+  activeFileTabIdRef.current = activeFileTabId;
+  const filesWerePanelRef = useRef(false);
+  useEffect(() => {
+    const was = filesWerePanelRef.current;
+    filesWerePanelRef.current = filesInPanel;
+    if (!filesInPanel || was || activeFileTabIdRef.current !== null) return;
+    setFilesTabClosed(false);
+    setActiveFileTabId(FILES_TAB_ID);
+    setRightPanelOpen(true);
+  }, [filesInPanel]);
+
   // The explorer moved, renamed or deleted an entry: open tabs of it (or of
   // anything below a folder) follow it or close, parked workspaces included.
   const handleFileEntryMoved = useCallback((from: string, to: string) => {
@@ -1568,6 +1628,17 @@ export function AppShell() {
   }, [longLivedTabIds, isMobile, panelStripIds]);
 
   const handleCloseFileTab = useCallback((tabId: string) => {
+    // The panel's own views close without asking: the file browser keeps its state in the sidebar's
+    // component, so opening it again finds the tree as it was.
+    if (PANEL_VIEW_TAB_IDS.includes(tabId)) {
+      const next = panelTabAfterClosing(panelStripIds, [tabId]);
+      if (tabId === FILES_TAB_ID) setFilesTabClosed(true);
+      else if (tabId === HOME_TAB_ID) setHomeTabOpen(false);
+      else setContextTabOpen(false);
+      setActiveFileTabId((cur) => (cur === tabId || (cur === null && tabId === FILES_TAB_ID) ? next : cur));
+      if (!next) setRightPanelOpen(false);
+      return;
+    }
     // A long-lived UI closes itself: its card is cancelled, or its TUI gets Esc, and its tab
     // goes once the UI is gone.
     if (tabId.startsWith(LONG_LIVED_UI_TAB_PREFIX)) {
@@ -1771,6 +1842,85 @@ export function AppShell() {
   // Subagent work tabs: like files, only the active one is mounted.
   const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
+  // The start page: shown as its tab, and as what the panel shows when it has nothing else to.
+  const panelHasView = Boolean(
+    activeFileTab?.filePath
+    || terminalTabs.some((tab) => tab.id === activeFileTabId)
+    || activeAgentTab
+    || activeLongLivedTab
+    || (shownTabId !== null && PANEL_VIEW_TAB_IDS.includes(shownTabId)),
+  );
+  const startPageShown = rightPanelOpen && (shownTabId === HOME_TAB_ID || !panelHasView);
+  const panelEntries = usePanelEntries(selectedSession?.id, selectedSession?.cwd ?? activeCwd ?? undefined, startPageShown);
+  const startBuiltIn = useMemo((): StartEntry[] => {
+    const icon = (children: React.ReactNode) => (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{children}</svg>
+    );
+    const entries: StartEntry[] = [];
+    if (filesInPanel) {
+      entries.push({
+        id: "files",
+        title: translate("panel.entry.files"),
+        description: translate("panel.entry.filesDesc"),
+        icon: icon(<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />),
+        onSelect: openFilesTab,
+      });
+    }
+    entries.push(
+      {
+        id: "terminal",
+        title: translate("panel.entry.terminal"),
+        description: translate("panel.entry.terminalDesc"),
+        icon: icon(<><polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" /></>),
+        onSelect: () => { if (activeCwd) handleOpenTerminal(activeCwd); },
+        ...(activeCwd ? {} : { disabledReason: translate("sidebar.selectProject") }),
+      },
+      {
+        id: "side-chat",
+        title: translate("panel.entry.sideChat"),
+        description: translate("panel.entry.sideChatDesc"),
+        icon: icon(<path d="M21 12a8 8 0 0 1-8 8H5.5a2 2 0 0 1-1.4-3.4A8 8 0 1 1 21 12z" />),
+        onSelect: () => {
+          if (!activeSessionFamily) return;
+          void handleNewSideChat(activeSessionFamily.root.id).then((failure) => {
+            if (failure) window.alert(failure);
+          });
+        },
+        ...(activeSessionFamily ? {} : { disabledReason: translate("panel.needsSession") }),
+      },
+      {
+        id: "context",
+        title: translate("panel.entry.context"),
+        description: translate("panel.entry.contextDesc"),
+        icon: icon(<><polygon points="12 2 2 7 12 12 22 7 12 2" /><polyline points="2 17 12 22 22 17" /><polyline points="2 12 12 17 22 12" /></>),
+        onSelect: openContextTab,
+        ...(toolbarFeed ? {} : { disabledReason: translate("panel.needsSession") }),
+      },
+    );
+    return entries;
+  }, [activeCwd, activeSessionFamily, filesInPanel, handleNewSideChat, handleOpenTerminal, openContextTab, openFilesTab, toolbarFeed, translate]);
+  const startPlugins = useMemo((): StartEntry[] => panelEntries.map((entry) => ({
+    id: `plugin:${entry.id}`,
+    title: entry.title,
+    description: entry.description,
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3h7z" />
+      </svg>
+    ),
+    onSelect: () => {
+      if (toolbarFeedRef.current?.submitPrompt(`/${entry.command}`) && isMobile) setSidebarOpen(false);
+    },
+    ...(toolbarFeed ? {} : { disabledReason: translate("panel.needsSession") }),
+  })), [isMobile, panelEntries, toolbarFeed, translate]);
+  const startPage = (
+    <StartPanel
+      builtIn={startBuiltIn}
+      plugins={startPlugins}
+      label={translate("panel.start")}
+      pluginsLabel={translate("panel.plugins")}
+    />
+  );
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
   const windowTitle = activeCwdName ? `${activeCwdName} - Pi Web` : "Pi Web";
 
@@ -1806,6 +1956,10 @@ export function AppShell() {
         onFileEntryMoved={handleFileEntryMoved}
         onFileEntryDeleted={handleFileEntryDeleted}
         onOpenTerminal={handleOpenTerminal}
+        filesHost={filesHost}
+        filesTabActive={rightPanelOpen && shownTabId === FILES_TAB_ID}
+        onRevealFiles={openFilesTab}
+        onFilesChangesCount={setFilesChangesCount}
         explorerRefreshKey={explorerRefreshKey}
         onExplorerRefresh={handleExplorerRefresh}
         onAtMention={handleAtMention}
@@ -3095,8 +3249,9 @@ export function AppShell() {
           <div style={{ flex: 1, overflow: "hidden" }}>
             <TabBar
               tabs={panelTabs}
-              activeTabId={activeFileTabId ?? ""}
+              activeTabId={shownTabId ?? ""}
               onSelectTab={setActiveFileTabId}
+              onNewTab={openHomeTab}
               onCloseTab={handleCloseFileTab}
               onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}
             />
@@ -3172,11 +3327,24 @@ export function AppShell() {
               </div>
             );
           })}
-          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && (
-            <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
-               {translate("files.noneOpen")}
+          {/* The file browser is the sidebar's component, drawn into this host (a portal). */}
+          {filesInPanel && (
+            <div ref={setFilesHost} className="right-panel-files-host" hidden={shownTabId !== FILES_TAB_ID} />
+          )}
+          {shownTabId === HOME_TAB_ID && startPage}
+          {contextTabOpen && (
+            <div hidden={shownTabId !== CONTEXT_TAB_ID} style={{ width: "100%", height: "100%" }}>
+              <ContextPanel
+                loading={systemInfoLoading}
+                prompt={systemPrompt}
+                tools={systemTools}
+                usage={contextUsage}
+                onReload={() => toolbarFeedRef.current?.loadSystemInfo()}
+                translate={translate}
+              />
             </div>
           )}
+          {!panelHasView && startPage}
           {terminalTabs.map((tab) => (
             <div key={tab.id} hidden={tab.id !== activeFileTabId} style={{ width: "100%", height: "100%" }}>
               <TerminalPanel
