@@ -8,7 +8,7 @@ import { clearDraft } from "@/lib/draft-store";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
 import { newSessionDeepLink, sessionDeepLink } from "@/lib/session-links";
 import { SELECT_WAIT_MS, cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
-import { getProjectActivity, getRecentProjects } from "@/lib/project-groups";
+import { getProjectActivity } from "@/lib/project-groups";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import {
   archivedFamilyIds,
@@ -34,6 +34,7 @@ import {
   type SidebarListMode,
   type SidebarProject,
   type SidebarRow,
+  type SidebarWorkspace,
 } from "@/lib/session-tree";
 import {
   forgetRetiredSidebarKeys,
@@ -79,7 +80,6 @@ import {
 import { shortenPath } from "@/lib/display-path";
 import { splitBeforeForkSuffix } from "@/lib/session-fork-name";
 import {
-  mergeProjectChoices,
   newSessionContextKey,
   newSessionCwdIsGone,
   newSessionCwdOf,
@@ -120,6 +120,7 @@ import { useIsMobile, useTouchRows } from "@/hooks/useIsMobile";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useScrollbarVisibility } from "@/hooks/useScrollbarVisibility";
 import { useSessionUiState } from "@/hooks/useSessionUiState";
+import { useWorkspaces } from "@/hooks/useWorkspaces";
 import { archiveViewState, filesFoldState, useSidebarMotion } from "@/hooks/useSidebarMotion";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer";
@@ -329,7 +330,7 @@ type SessionRow = Extract<SidebarRow, { kind: "session" }>;
  */
 type SidebarMenuState =
   | { kind: "row"; row: SessionRow; anchor: SidebarMenuAnchor; opener: HTMLElement | null }
-  | { kind: "group"; project: SidebarProject; olderCount: number; allCount: number; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean }
+  | { kind: "group"; project: SidebarProject; olderCount: number; allCount: number; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean; askRemoveWorkspace?: boolean }
   | { kind: "archive-group"; project: SidebarProject; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: boolean }
   | { kind: "archive"; anchor: SidebarMenuAnchor; opener: HTMLElement; askDelete?: ArchiveDeleteScope }
   /** The files' Upload key: files, or a folder with its subfolders. */
@@ -716,11 +717,77 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     commit: commitCustomPath,
     openForFiles: handleCustomPathClick,
     openForNewSession: openFolderForNewSession,
-    openDefaultDirectory,
-    openDefaultDirectoryForNewSession,
     cancel: cancelCustomPath,
     rememberProject,
   } = useCustomProjectPath({ onSelectCwd: setSelectedCwd, focusAfterCommit: focusOpenerAfterCommit });
+
+  // Workspaces: the directories the sidebar groups (the default workspace
+  // plus the ones the user added). Every other directory's sessions collect
+  // in the ungrouped bucket, and adding a workspace never touches the folder.
+  const {
+    state: workspacesState,
+    loaded: workspacesLoaded,
+    apply: applyWorkspaces,
+    noteRevision: noteWorkspacesRevision,
+  } = useWorkspaces();
+  const workspaceList = useMemo<SidebarWorkspace[]>(
+    () => workspacesState.workspaces.map((workspace) => ({
+      key: workspace.projectKey,
+      root: workspace.root,
+      defaultWorkspace: workspace.projectKey === workspacesState.defaultKey,
+      label: workspace.projectKey === workspacesState.defaultKey ? t("sidebar.defaultWorkspace") : undefined,
+    })),
+    [workspacesState, t],
+  );
+  const defaultWorkspace = useMemo(
+    () => workspacesState.workspaces.find((workspace) => workspace.projectKey === workspacesState.defaultKey) ?? null,
+    [workspacesState],
+  );
+  const defaultWorkspaceRef = useRef(defaultWorkspace);
+  defaultWorkspaceRef.current = defaultWorkspace;
+
+  const [addingWorkspace, setAddingWorkspace] = useState(false);
+  const [workspaceAddError, setWorkspaceAddError] = useState<string | null>(null);
+  const handleOpenWorkspacePicker = useCallback(() => {
+    setWorkspaceAddError(null);
+    handleCustomPathClick();
+  }, [handleCustomPathClick]);
+  const handleOpenFolderForNewSession = useCallback((onPicked: (target: NewSessionTarget) => void, returnFocusTo: HTMLElement | null) => {
+    setWorkspaceAddError(null);
+    openFolderForNewSession(onPicked, returnFocusTo);
+  }, [openFolderForNewSession]);
+  const handleCancelCustomPath = useCallback(() => {
+    setWorkspaceAddError(null);
+    cancelCustomPath();
+  }, [cancelCustomPath]);
+  const handleSelectCustomPath = useCallback(async (candidate: string) => {
+    const path = candidate.trim();
+    if (!path || customPathValidating || addingWorkspace) return;
+    setWorkspaceAddError(null);
+    setAddingWorkspace(true);
+    let added = false;
+    try {
+      added = await applyWorkspaces({ action: "add", path });
+    } finally {
+      setAddingWorkspace(false);
+    }
+    if (!added) {
+      setWorkspaceAddError(t("sidebar.addWorkspaceFailed"));
+      return;
+    }
+    await commitCustomPath(path);
+  }, [addingWorkspace, applyWorkspaces, commitCustomPath, customPathValidating, t]);
+  const handleDefaultWorkspace = useCallback(() => {
+    const workspace = defaultWorkspaceRef.current;
+    if (!workspace) return;
+    rememberProject({ cwd: workspace.root, projectKey: workspace.projectKey, projectRoot: workspace.root });
+    setSelectedCwd(workspace.root);
+  }, [rememberProject]);
+  const handleDefaultWorkspaceForNewSession = useCallback((onPicked: (target: NewSessionTarget) => void) => {
+    const workspace = defaultWorkspaceRef.current;
+    if (!workspace) return;
+    onPicked({ cwd: workspace.root, projectKey: workspace.projectKey, projectRoot: workspace.root });
+  }, []);
 
   // Pins, archive and project order: pi-web's own state, kept on the server for every window.
   const {
@@ -741,6 +808,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   } = useSessionCatalog({
     refreshKey,
     noteUiRevision,
+    noteWorkspaceRevision: noteWorkspacesRevision,
     // Drop markers for deleted sessions and for hidden family members
     // (subagents, side chats), whose completion is intentionally silent
     // even if an older client marked them unread.
@@ -1133,11 +1201,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
 
   // Auto-select cwd and restore session from URL on first load
   useEffect(() => {
-    if (allSessions.length === 0 || skipInitialProjectSelection) return;
+    if (skipInitialProjectSelection || !workspacesLoaded) return;
 
     if (selectedCwd === null) {
       // If restoring a session, set cwd to match that session
       if (initialSessionId && !restoredRef.current) {
+        if (loading) return;
         restoredRef.current = true;
         const target = allSessions.find((s) => s.id === initialSessionId);
         if (target) {
@@ -1149,10 +1218,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
         onInitialRestoreDone?.();
         if (initialSessionLinked) showToast(t("sidebar.sessionNotFound"));
       }
-      const projects = getRecentProjects(allSessions);
-      if (projects.length > 0) setSelectedCwd(projects[0].root);
+      // Otherwise the default workspace: the sidebar always has a workspace to open.
+      if (defaultWorkspace) {
+        rememberProject({ cwd: defaultWorkspace.root, projectKey: defaultWorkspace.projectKey, projectRoot: defaultWorkspace.root });
+        setSelectedCwd(defaultWorkspace.root);
+      }
     }
-  }, [allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onSelectSession, onInitialRestoreDone, showToast, t]);
+  }, [allSessions, selectedCwd, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onSelectSession, onInitialRestoreDone, showToast, t, workspacesLoaded, loading, defaultWorkspace, rememberProject]);
 
   // Both pickers create through here: the worktree is listed at once, so
   // projectFor() keeps it in the project before the refetch lands, and
@@ -1265,11 +1337,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     startNewSessionIn: (target) => startNewSessionInRef.current(target),
     startNewSession: () => startNewSessionRef.current(),
     openSession: (sessionId) => openSessionRef.current(sessionId),
-    openFolderForNewSession,
-    openDefaultDirectoryForNewSession,
+    openFolderForNewSession: handleOpenFolderForNewSession,
+    openDefaultDirectoryForNewSession: handleDefaultWorkspaceForNewSession,
     refreshWorktrees: reloadWorktrees,
     createWorktree,
-  }), [createWorktree, openDefaultDirectoryForNewSession, openFolderForNewSession, reloadWorktrees]);
+  }), [createWorktree, handleDefaultWorkspaceForNewSession, handleOpenFolderForNewSession, reloadWorktrees]);
 
   // Where the "+" buttons start: the sidebar's cwd, or its project's root
   // once the cwd is known to be a removed worktree, its folder gone (#1875)
@@ -1280,8 +1352,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // as the composer's "Open another project…" does. Cancel changes nothing.
   const newSessionCwdGone = newSessionCwdIsGone(selectedCwd, removedCwd, selectedProject?.root);
   const askFolderForNewSession = useCallback((opener: HTMLElement | null) => {
-    openFolderForNewSession((target) => startNewSessionInRef.current(target), opener);
-  }, [openFolderForNewSession]);
+    handleOpenFolderForNewSession((target) => startNewSessionInRef.current(target), opener);
+  }, [handleOpenFolderForNewSession]);
 
   // Header "+": a new session in the sidebar's current cwd (worktree).
   // Ctrl+Alt+N calls it with no opener: focus goes back where it was.
@@ -1292,8 +1364,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     return true;
   }, [askFolderForNewSession, newSessionCwd, newSessionCwdGone, startNewSessionIn]);
   startNewSessionRef.current = () => handleNewSession();
-
-  const recentProjects = useMemo(() => getRecentProjects(allSessions), [allSessions]);
 
   const sessionFamilies = useMemo(() => listSessionFamilies(allSessions), [allSessions]);
   const familyByRootId = useMemo(
@@ -1388,7 +1458,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     pinnedCollapsed,
     listMode,
     recent: recentList,
-  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList]);
+    workspaces: workspaceList,
+    ungroupedLabel: t("sidebar.ungroupedSessions"),
+  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList, workspaceList, t]);
   // Built while the archive view is rendered, its way out included: it
   // leaves as it was, not empty.
   const archiveMounted = archiveMotion.archiveMounted;
@@ -1402,16 +1474,25 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     selectedSessionId,
     currentProject,
     collapsed: archiveCollapsedSet,
-  }) : []), [archiveMounted, allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, archiveCollapsedSet]);
+    workspaces: workspaceList,
+    ungroupedLabel: t("sidebar.ungroupedSessions"),
+  }) : []), [archiveMounted, allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, archiveCollapsedSet, workspaceList, t]);
   // The archive's projects, top to bottom, folded or not.
   const archiveGroups = useMemo(
     () => archiveRows.flatMap((row) => (row.kind === "archive-group" ? [row] : [])),
     [archiveRows],
   );
-  const projectByKey = useMemo(
-    () => new Map(model.projects.map((project) => [project.key, project])),
-    [model.projects],
-  );
+  // Every group's project as the rows show them (the ungrouped bucket included), else the workspace list's.
+  const projectByKey = useMemo(() => {
+    const map = new Map<string, SidebarProject>();
+    for (const row of model.rows) {
+      if (row.kind === "group") map.set(row.project.key, row.project);
+    }
+    for (const project of model.projects) {
+      if (!map.has(project.key)) map.set(project.key, project);
+    }
+    return map;
+  }, [model.rows, model.projects]);
 
   // The project order is saved as projects turn up: a project without a place
   // renders at the top of its band, and saving it puts it at the top of the
@@ -1438,14 +1519,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     void applyUiStateRequest({ action: "add-projects", keys });
   }, [applyUiStateRequest, loading, projectKeysToRecord, sessionDetailsLoaded, storedOrderLength, uiStateSynced]);
 
-  // Every project in the groups' order, then those with sessions but no
-  // group (all of them archived, or pinned while the project is not): the
-  // project menus of the files tab and of the bar above a fresh composer,
-  // with the names the user gave them.
+  // Every workspace in the groups' order: the project menus of the files tab
+  // and of the bar above a fresh composer, with the names the user gave them
+  // (the default workspace shows its localized name until renamed).
   const projectNames = uiState.projectNames;
-  const projectChoiceList = useMemo(
-    () => mergeProjectChoices(model.projects, recentProjects, projectNames),
-    [model.projects, recentProjects, projectNames],
+  const workspaceAliases = useMemo<Record<string, string>>(() => {
+    const names: Record<string, string> = { ...projectNames };
+    for (const project of model.projects) {
+      if (project.defaultWorkspace && !Object.hasOwn(names, project.key)) names[project.key] = project.name;
+    }
+    return names;
+  }, [model.projects, projectNames]);
+  const projectChoiceList = useMemo<ProjectChoice[]>(
+    () => model.projects.map((project) => withProjectAlias({ key: project.key, root: project.root }, workspaceAliases)),
+    [model.projects, workspaceAliases],
   );
 
   // What both pickers show for this cwd: the project, its worktrees where the
@@ -1457,12 +1544,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const listed = showWorktreeSwitcher && worktreeState !== null;
     return {
       cwd: selectedCwd,
-      project: withProjectAlias(selectedProject, projectNames),
+      project: withProjectAlias(selectedProject, workspaceAliases),
       worktrees: listed ? worktreeState.worktrees.map(({ path, branch, isMain }) => ({ path, branch, isMain })) : null,
       currentWorktreePath: listed ? currentWorktreePath : null,
       projects: projectChoiceList,
     };
-  }, [selectedCwd, selectedProject, showWorktreeSwitcher, worktreeState, currentWorktreePath, projectChoiceList, projectNames]);
+  }, [selectedCwd, selectedProject, showWorktreeSwitcher, worktreeState, currentWorktreePath, projectChoiceList, workspaceAliases]);
   const newSessionContextRef = useRef(newSessionContext);
   newSessionContextRef.current = newSessionContext;
   const newSessionContextSignature = newSessionContextKey(newSessionContext);
@@ -1547,7 +1634,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const project = projectByKey.get(projectKey);
     const anchor = projectByKey.get(anchorKey);
     // Pinned or unpinned in another window meanwhile: a move never crosses bands.
-    if (!project || !anchor || project === anchor || project.pinned !== anchor.pinned) return;
+    if (!project || !anchor || project === anchor || project.pinned !== anchor.pinned || project.workspace === false || anchor.workspace === false) return;
     const add = model.unorderedKeysByBand[project.pinned ? "pinned" : "other"].slice(-MAX_SESSION_UI_IDS_PER_REQUEST);
     void applyUiState({ action: "move-project", projectKey, anchorKey, position, add });
     treeRevealIdRef.current += 1;
@@ -1884,6 +1971,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       openRevealSessionIdRef.current = selectedSessionId;
       openRevealRef.current = selectedSessionId;
     }
+    if (!workspacesLoaded) return;
     const sessionId = openRevealRef.current;
     // What the tree waits for before it shows rows (treeLoading below), the folds, the tree on the page.
     if (!sessionId || loading || !uiStateLoaded || !sidebarPrefsRestored || !mainTreeShown) return;
@@ -1898,6 +1986,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       pinnedCollapsed,
       listMode,
       recent: recentList,
+      workspaces: workspaceList,
     }, sessionId);
     if (!location) return;
     if (location.unfoldPinned) {
@@ -1925,7 +2014,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       block: "nearest",
       ...(focus?.sessionId === sessionId ? { takeFocusFrom: focus.takeFocusFrom } : {}),
     });
-  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, recentList, recentCollapsed, loading, uiStateLoaded, sidebarPrefsRestored, mainTreeShown, saveGroupChoices]);
+  }, [selectedSessionId, allSessions, uiState, runningSessionIds, shownGroupExpansion, groupExpansion, pinnedCollapsed, listMode, recentList, recentCollapsed, loading, uiStateLoaded, workspacesLoaded, workspaceList, sidebarPrefsRestored, mainTreeShown, saveGroupChoices]);
 
   // Fork (the row menu's F): the server copies the family's current branch
   // into a new session beside it (POST /api/sessions/[id]/fork) and leaves
@@ -2089,6 +2178,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId]);
 
   const handleGroupMenu = useCallback((project: SidebarProject, opener: HTMLElement) => {
+    // The ungrouped bucket is no workspace: no menu.
+    if (project.workspace === false) return;
     const now = Date.now();
     const olderCount = familiesToArchive(treeSelectionInput, project.key, ARCHIVE_OLDER_THAN_MS, now).length;
     const allCount = familiesToArchive(treeSelectionInput, project.key, "all", now).length;
@@ -2121,6 +2212,27 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const askProjectDelete = useCallback((projectKey: string, askDelete: boolean) => {
     setMenu((current) => (current?.kind === "group" && current.project.key === projectKey ? { ...current, askDelete } : current));
   }, []);
+
+  const askRemoveWorkspace = useCallback((projectKey: string, ask: boolean) => {
+    setMenu((current) => (current?.kind === "group" && current.project.key === projectKey ? { ...current, askRemoveWorkspace: ask } : current));
+  }, []);
+
+  // "Delete workspace": removes the entry only. Its sessions stay (they fall
+  // into 未分组) and the directory is never touched; the sidebar moves off it
+  // when it was the open workspace.
+  const removeWorkspace = useCallback(async (project: SidebarProject) => {
+    setMenu(null);
+    const ok = await applyWorkspaces({ action: "remove", projectKey: project.key });
+    if (!ok) {
+      showToast(t("sidebar.deleteWorkspaceFailed"));
+      return;
+    }
+    if (selectedProject?.key === project.key && defaultWorkspace) {
+      rememberProject({ cwd: defaultWorkspace.root, projectKey: defaultWorkspace.projectKey, projectRoot: defaultWorkspace.root });
+      setSelectedCwd(defaultWorkspace.root);
+    }
+    showToast(t("sidebar.workspaceRemovedToast", { name: project.name }));
+  }, [applyWorkspaces, defaultWorkspace, rememberProject, selectedProject, showToast, t]);
 
   const deletingRunsRef = useRef(new Set<string>());
   const deleteFamilyIds = useCallback(async (runKey: string, ids: readonly string[], focusTarget: () => HTMLElement | null) => {
@@ -2174,6 +2286,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   }), [familyByRootId]);
 
   const handleArchiveGroupMenu = useCallback((project: SidebarProject, opener: HTMLElement) => {
+    if (project.workspace === false) return;
     setMenu({ kind: "archive-group", project, anchor: buttonAnchor(opener, "end"), opener });
   }, []);
 
@@ -2251,6 +2364,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const visibleRows = archiveView ? archiveRows : model.rows;
   useEffect(() => {
     if (menu?.kind === "row" && !visibleRows.some((row) => row.key === menu.row.key)) setMenu(null);
+    if (menu?.kind === "group" && !visibleRows.some((row) => row.key === `group:${menu.project.key}`)) setMenu(null);
     if (menu?.kind === "archive-group" && !visibleRows.some((row) => row.key === `archive:${menu.project.key}`)) setMenu(null);
   }, [menu, visibleRows]);
 
@@ -2362,7 +2476,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   };
 
   const handleOpenOtherProject = () => {
-    revealFiles("project-list");
+    // The footer's "Add workspace…": the folder picker binds the chosen directory.
+    handleOpenWorkspacePicker();
   };
   // Once the files show, the project button takes the focus, or its menu
   // opens below it (the menu takes the focus: its filter or first project),
@@ -2415,38 +2530,68 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     const deletable = familiesToDelete(treeSelectionInput, project.key);
     menuTitle = project.name;
     menuLabel = t("sidebar.projectActions", { name: project.name });
-    menuEntries = groupMenuItems({
-      project,
-      projects: model.projects,
-      groupExpansion: shownGroupExpansion,
-      olderCount: menu.olderCount,
-      allCount: menu.allCount,
-      archivedCount: archiveIndex.countByProject.get(project.key) ?? 0,
-      deletableCount: deletable.ids.length,
-      fileManagerLabel: fileManagerPlatformName === null ? null : fileManagerLabel,
-    }, {
-      setPinned: (pinned) => { void applyUiState({ action: "pin-project", projectKey: project.key, root: project.root, pinned }); },
-      rename: () => startProjectRename(project),
-      resetName: () => { void applyUiState({ action: "rename-project", projectKey: project.key, name: null }); },
-      openInFiles: () => openProjectInFiles(project),
-      openInNewTab: () => openProjectInNewTab(project),
-      openInFileManager: () => {
-        void openInFileManager({ cwd: project.root }).then((error) => {
-          if (error) showToast(error);
-        });
+    menuEntries = [
+      ...groupMenuItems({
+        project,
+        projects: model.projects,
+        groupExpansion: shownGroupExpansion,
+        olderCount: menu.olderCount,
+        allCount: menu.allCount,
+        archivedCount: archiveIndex.countByProject.get(project.key) ?? 0,
+        deletableCount: deletable.ids.length,
+        fileManagerLabel: fileManagerPlatformName === null ? null : fileManagerLabel,
+      }, {
+        setPinned: (pinned) => { void applyUiState({ action: "pin-project", projectKey: project.key, root: project.root, pinned }); },
+        rename: () => startProjectRename(project),
+        resetName: () => { void applyUiState({ action: "rename-project", projectKey: project.key, name: null }); },
+        openInFiles: () => openProjectInFiles(project),
+        openInNewTab: () => openProjectInNewTab(project),
+        openInFileManager: () => {
+          void openInFileManager({ cwd: project.root }).then((error) => {
+            if (error) showToast(error);
+          });
+        },
+        move: (anchorKey, position) => moveProject(project.key, anchorKey, position),
+        setAllExpanded: setAllGroupsExpanded,
+        archiveOlder: () => archiveOlderSessions(project),
+        archiveAll: () => archiveAllSessions(project),
+        viewArchived: () => openArchiveView(project.key),
+        askDelete: () => askProjectDelete(project.key, true),
+      }, t),
+      { type: "separator", id: "separator-workspace" },
+      {
+        // The binding only: the directory and its sessions stay.
+        type: "item",
+        id: "delete-workspace",
+        label: t("sidebar.deleteWorkspace"),
+        icon: "trash",
+        danger: true,
+        disabled: project.defaultWorkspace,
+        disabledReason: project.defaultWorkspace ? t("sidebar.defaultWorkspaceCannotDelete") : undefined,
+        onSelect: ({ keepOpen }) => {
+          keepOpen();
+          askRemoveWorkspace(project.key, true);
+        },
       },
-      move: (anchorKey, position) => moveProject(project.key, anchorKey, position),
-      setAllExpanded: setAllGroupsExpanded,
-      archiveOlder: () => archiveOlderSessions(project),
-      archiveAll: () => archiveAllSessions(project),
-      viewArchived: () => openArchiveView(project.key),
-      askDelete: () => askProjectDelete(project.key, true),
-    }, t);
+    ];
     if (menu.askDelete) {
       menuBody = deleteQuestionBody(
         projectDeleteQuestion(project, deletable, t),
         () => deleteAllProjectSessions(project),
         () => askProjectDelete(project.key, false),
+      );
+    } else if (menu.askRemoveWorkspace) {
+      menuBody = (
+        <SidebarMenuQuestion
+          heading={t("sidebar.deleteWorkspaceHeading", { name: project.name })}
+          headingTitle={project.root}
+          notes={[t("sidebar.deleteWorkspaceMessage")]}
+          confirmLabel={t("sidebar.deleteWorkspace")}
+          cancelLabel={t("sidebar.cancel")}
+          sheet={isMobile}
+          onConfirm={() => { void removeWorkspace(project); }}
+          onCancel={() => askRemoveWorkspace(project.key, false)}
+        />
       );
     }
     menuWidth = 264;
@@ -2510,8 +2655,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     : menu?.kind === "archive-group" ? `archive:${menu.project.key}` : null;
 
   const treeLayout = touchRows ? "mobile" : "desktop";
-  // Until pins and archive have loaded, archived rows would flash in.
-  const treeLoading = loading || !uiStateLoaded;
+  // Until pins, archive, and workspaces have loaded, archived or ungrouped rows would flash in.
+  const treeLoading = loading || !uiStateLoaded || !workspacesLoaded;
   const treeProps = {
     layout: treeLayout,
     loading: treeLoading,
@@ -2701,10 +2846,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       {customPathOpen && (
         <DirectoryPicker
           initialPath={customPathValue}
-          busy={customPathValidating}
-          error={customPathError}
-          onCancel={cancelCustomPath}
-          onSelect={(path) => void commitCustomPath(path)}
+          busy={customPathValidating || addingWorkspace}
+          error={workspaceAddError ?? customPathError}
+          onCancel={handleCancelCustomPath}
+          onSelect={(path) => { void handleSelectCustomPath(path); }}
         />
       )}
       {/* One toolbar row, in the cells of the chat's top bar beside it (its
@@ -3011,8 +3156,8 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
               worktreeHint={inactiveWorktreeSelector}
               newWorktreeTitle={t("sidebar.createWorktreeTitle")}
               onPick={handleFilesPick}
-              onUseDefaultDirectory={() => { void openDefaultDirectory(); }}
-              onOpenFolder={handleCustomPathClick}
+              onUseDefaultDirectory={handleDefaultWorkspace}
+              onOpenFolder={handleOpenWorkspacePicker}
               onRefreshWorktrees={reloadWorktrees}
               onCreateWorktree={createWorktree}
               onRemoveWorktree={handleRemoveWorktree}

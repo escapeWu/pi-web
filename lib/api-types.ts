@@ -911,3 +911,25 @@ export interface PluginToggleResult {
 export interface PluginsBulkResponse extends PluginsResponse {
   results: PluginToggleResult[];
 }
+
+/** One running Go Live server, as the top bar's manager lists it (`GET /api/live`). */
+export interface LiveServerInfo {
+  /** The served folder; also what stops it (`DELETE /api/live { root }`). */
+  root: string;
+  /** The HTML file it was last started from, relative to `root`; null for none. */
+  entry: string | null;
+  /** The address to open: `http://localhost:<port>/…`, or `/api/live/p/<token>/…` for a browser on another machine. */
+  url: string;
+  startedAt: number;
+  lastActivity: number;
+  /** Pages listening for reloads right now. */
+  clients: number;
+  /** The latest time the server stops by itself. */
+  expiresAt: number;
+}
+
+export interface LiveServersResponse {
+  /** The browser is not on Pi Web's machine: each `url` is a path on Pi Web itself. */
+  remote: boolean;
+  servers: LiveServerInfo[];
+}

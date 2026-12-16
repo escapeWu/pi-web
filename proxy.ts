@@ -8,12 +8,15 @@ import {
   isApiRequestAllowed,
   isApiRequestHostAllowed,
 } from "@/lib/request-security";
+import { isLiveSharePath } from "@/lib/live-share-path";
+import { readTwoFactorState } from "@/lib/two-factor";
 import { pageFramingHeaders } from "@/lib/frame-ancestors";
 import {
   isValidWebSessionToken,
   isValidBasicAuthorization,
   isWebPasswordEnabled,
   PI_WEB_SESSION_COOKIE,
+  webSessionKey,
 } from "@/lib/web-auth";
 
 function tooManyAttempts(retryAfterMs: number): NextResponse {
@@ -41,6 +44,15 @@ export function proxy(request: NextRequest) {
 }
 
 function routeRequest(request: NextRequest): NextResponse {
+  // A shared live preview (lib/live-share-path.ts) is its own credential: the
+  // page's assets are fetched by an opaque-origin iframe, which carries neither
+  // the login cookie nor a same-site Fetch Metadata. The route sandboxes it.
+  if (isLiveSharePath(request.nextUrl.pathname)) {
+    return isApiRequestHostAllowed(request)
+      ? NextResponse.next()
+      : new NextResponse("Untrusted request", { status: 403 });
+  }
+
   const isApiRequest = isApiPath(request.nextUrl.pathname);
   const isTrustedRequest = isApiRequest
     ? isApiRequestAllowed(request)
@@ -61,8 +73,15 @@ function routeRequest(request: NextRequest): NextResponse {
     return NextResponse.next();
   }
 
-  let authenticated = isValidWebSessionToken(request.cookies.get(PI_WEB_SESSION_COOKIE)?.value, password);
-  const authorization = isApiRequest ? request.headers.get("authorization") : null;
+  const secondFactor = readTwoFactorState();
+  let authenticated = isValidWebSessionToken(
+    request.cookies.get(PI_WEB_SESSION_COOKIE)?.value,
+    webSessionKey(password, secondFactor),
+  );
+  // Basic carries the password alone, so with a second factor it is no way in:
+  // it would be a login that skips the code. Such clients get a 401 and no
+  // `WWW-Authenticate` (a browser's own prompt could never succeed).
+  const authorization = isApiRequest && !secondFactor.enabled ? request.headers.get("authorization") : null;
   if (!authenticated && authorization && /^Basic\s/i.test(authorization)) {
     // Every Basic header is a password guess, so it shares the login form's
     // throttle; otherwise any API path (or GET /api/web-auth) answers guesses
@@ -94,7 +113,7 @@ function routeRequest(request: NextRequest): NextResponse {
       status: 401,
       headers: {
         "Cache-Control": "no-store",
-        "WWW-Authenticate": 'Basic realm="Pi Web", charset="UTF-8"',
+        ...(secondFactor.enabled ? {} : { "WWW-Authenticate": 'Basic realm="Pi Web", charset="UTF-8"' }),
       },
     });
   }

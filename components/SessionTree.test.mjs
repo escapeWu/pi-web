@@ -448,7 +448,7 @@ test("show more, empty groups, footer links and archive groups", () => {
   assert.match(archiveHeader, /aria-label="Archived sessions of app"[^>]*aria-haspopup="menu" aria-expanded="false"/);
   assert.doesNotMatch(archiveHeader, /New session/);
   assert.match(rowMarkup(html, "archive:/work/old"), /aria-expanded="false" title="\/work\/old"><svg[^>]*class="session-tree-chevron"/);
-  assert.match(rowMarkup(html, "footer-open"), /<button type="button" class="session-tree-footer-button"><svg[^>]*>[\s\S]*?<\/svg><span class="session-tree-footer-label">Open another project…<\/span><\/button>/);
+  assert.match(rowMarkup(html, "footer-open"), /<button type="button" class="session-tree-footer-button"><svg[^>]*>[\s\S]*?<\/svg><span class="session-tree-footer-label">Add workspace…<\/span><\/button>/);
   assert.match(rowMarkup(html, "footer-archived"), /<span class="session-tree-footer-label">Archived · 4<\/span><svg[^>]*class="session-tree-footer-chevron"/);
 });
 
@@ -698,4 +698,32 @@ test("an unnamed session's title from its first message never ends in half an em
   const title = sessionRowTitle(session("e", { firstMessage: `${"a".repeat(49)}\u{1F680} and the rest` }));
   assert.equal(title, `${"a".repeat(49)}\u{1F680}`);
   assert.equal(title.isWellFormed(), true);
+});
+
+test("ungrouped bucket renders no header or archive actions and shows folder name on idle session rows", () => {
+  const ungroupedProject = {
+    key: "\u0000ungrouped",
+    root: "",
+    name: "Ungrouped",
+    customName: null,
+    pinned: false,
+    current: false,
+    workspace: false,
+    defaultWorkspace: false,
+  };
+  const ungroupedRoot = session("u1", { cwd: "/work/beta", projectRoot: "/work/beta", projectKey: "/work/beta" });
+  const html = render({
+    rows: [
+      groupRow({}, ungroupedProject),
+      sessionRow(ungroupedRoot, { context: "group", rowProject: ungroupedProject }),
+      { kind: "archive-group", key: "archive:\u0000ungrouped", project: ungroupedProject, count: 1, expanded: true },
+    ],
+  });
+  const groupHeader = rowMarkup(html, "group:\u0000ungrouped");
+  assert.doesNotMatch(groupHeader, /New session|aria-label="[^"]*actions|<button[^>]*session-tree-group-action/);
+  const archiveHeader = rowMarkup(html, "archive:\u0000ungrouped");
+  assert.doesNotMatch(archiveHeader, /Archived sessions of|<button[^>]*session-tree-group-action/);
+  const sessionItem = rowMarkup(html, "session:group:u1");
+  assert.match(sessionItem, /<span class="session-tree-meta"><span class="session-tree-project">beta<\/span><\/span>/);
+  assert.match(sessionItem, /title="first u1\nUngrouped · beta · 3 msgs · /);
 });

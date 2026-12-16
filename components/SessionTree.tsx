@@ -23,6 +23,7 @@ import {
   PINNED_MORE_KEY,
   getRowOffsets,
   getVisibleRowIndices,
+  projectNameOf,
   revealScrollTop,
   revealStep,
   type RecentSection,
@@ -282,7 +283,8 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
   const groupsPerBand = useMemo(() => {
     const count = { pinned: 0, other: 0 };
     for (const row of rows) {
-      if (row.kind === "group") count[row.project.pinned ? "pinned" : "other"]++;
+      // The ungrouped bucket is no workspace: it cannot be dragged or a drop target.
+      if (row.kind === "group" && row.project.workspace !== false) count[row.project.pinned ? "pinned" : "other"]++;
     }
     return count;
   }, [rows]);
@@ -474,8 +476,8 @@ export function SessionTree(props: SessionTreeProps): ReactNode {
                     height={height}
                     menuOpen={menuOpen}
                     renaming={renaming}
-                    // A header that is a name field is no handle to drag.
-                    canDrag={canMoveGroups && !renaming && groupsPerBand[row.project.pinned ? "pinned" : "other"] > 1}
+                    // A header that is a name field is no handle to drag; the ungrouped bucket has no order.
+                    canDrag={canMoveGroups && row.project.workspace !== false && !renaming && groupsPerBand[row.project.pinned ? "pinned" : "other"] > 1}
                     dragPhase={dragView?.projectKey === row.project.key ? dragView.phase : null}
                     drag={groupDrag.handlers}
                     handlers={handlersRef}
@@ -620,13 +622,19 @@ const SessionRowView = memo(function SessionRowView({
   const forkTitle = root.name && root.relation?.kind === "fork" ? splitForkSuffix(root.name) : null;
   const details = root.detailsPending ? "…" : t("sidebar.messagesCount", { count: root.messageCount });
   // Rows outside their project's group name it: the status dots take the
-  // place of the name in the right column, so the tooltip says it too.
-  const projectPart = context === "pinned" || context === "recent" ? `${row.project.name} · ` : "";
+  // place of the name in the right column, so the tooltip says it too. An
+  // ungrouped row names its own folder, which the bucket's name does not.
+  const ungroupedFolder = context === "group" && row.project.workspace === false
+    ? projectNameOf(row.family.root.projectRoot ?? row.family.root.cwd)
+    : null;
+  const projectPart = context === "pinned" || context === "recent"
+    ? `${row.project.name} · `
+    : ungroupedFolder !== null ? `${row.project.name} · ${ungroupedFolder} · ` : "";
   const tooltip = `${title}\n${projectPart}${details} · ${formatRelativeTime(root.modified, locale, nowDate)}${branch ? ` · ⑂ ${branch}` : ""}`;
 
   // The right column says the one thing worth knowing: awaiting input, else
   // running, else unread, else when (a pinned or recent row names its project
-  // instead).
+  // instead, and an ungrouped row names its folder).
   // An archived row shows its family's time like every row, never the archive
   // time: an old session archived today read as "just now" (#1351).
   // Nothing sits before the title, so it gets the room.
@@ -650,6 +658,9 @@ const SessionRowView = memo(function SessionRowView({
     metaTitle = t("sidebar.newActivity");
   } else if (context === "pinned" || context === "recent") {
     meta = <span className="session-tree-project">{row.project.name}</span>;
+  } else if (ungroupedFolder !== null) {
+    // A directory that is no workspace: the row says which folder it came from.
+    meta = <span className="session-tree-project">{ungroupedFolder}</span>;
   } else {
     meta = formatShortRelativeTime(family.latestModified, locale, nowDate);
   }
@@ -1000,32 +1011,36 @@ const GroupRowView = memo(function GroupRowView({
         {!expanded && <ActivitySummary running={row.running} awaiting={row.awaiting} unread={row.unread} t={t} />}
       </button>
       <span className="session-tree-group-actions">
-        <button
-          type="button"
-          className="session-tree-group-action"
-          aria-label={t("sidebar.newSessionInProject", { name: project.name })}
-          title={t("sidebar.newSessionInProject", { name: project.name })}
-          onClick={(event) => {
-            event.stopPropagation();
-            handlers.current.onGroupNew(project, event.currentTarget);
-          }}
-        >
-          <PlusIcon size={13} />
-        </button>
-        <button
-          type="button"
-          className={`session-tree-group-action${menuOpen ? " is-active" : ""}`}
-          aria-label={t("sidebar.projectActions", { name: project.name })}
-          title={t("sidebar.projectActions", { name: project.name })}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={(event) => {
-            event.stopPropagation();
-            handlers.current.onGroupMenu(project, event.currentTarget);
-          }}
-        >
-          <MoreIcon size={13} />
-        </button>
+        {project.workspace !== false && (
+          <>
+            <button
+              type="button"
+              className="session-tree-group-action"
+              aria-label={t("sidebar.newSessionInProject", { name: project.name })}
+              title={t("sidebar.newSessionInProject", { name: project.name })}
+              onClick={(event) => {
+                event.stopPropagation();
+                handlers.current.onGroupNew(project, event.currentTarget);
+              }}
+            >
+              <PlusIcon size={13} />
+            </button>
+            <button
+              type="button"
+              className={`session-tree-group-action${menuOpen ? " is-active" : ""}`}
+              aria-label={t("sidebar.projectActions", { name: project.name })}
+              title={t("sidebar.projectActions", { name: project.name })}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={(event) => {
+                event.stopPropagation();
+                handlers.current.onGroupMenu(project, event.currentTarget);
+              }}
+            >
+              <MoreIcon size={13} />
+            </button>
+          </>
+        )}
       </span>
     </div>
   );
@@ -1154,7 +1169,7 @@ const PlainRowView = memo(function PlainRowView({
             onClick={(event) => handlers.current.onOpenOtherProject(event.currentTarget)}
           >
             <FolderPlusIcon size={12} />
-            <span className="session-tree-footer-label">{t("sidebar.openOtherProject")}</span>
+            <span className="session-tree-footer-label">{t("sidebar.addWorkspace")}</span>
           </button>
         </div>
       );
@@ -1210,20 +1225,22 @@ const ArchiveGroupRowView = memo(function ArchiveGroupRowView({
         <span className="session-tree-archive-group-count">· {row.count}</span>
       </button>
       <span className="session-tree-group-actions">
-        <button
-          type="button"
-          className={`session-tree-group-action${menuOpen ? " is-active" : ""}`}
-          aria-label={t("sidebar.archivedProjectActions", { name: project.name })}
-          title={t("sidebar.archivedProjectActions", { name: project.name })}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          onClick={(event) => {
-            event.stopPropagation();
-            handlers.current.onArchiveGroupMenu?.(project, event.currentTarget);
-          }}
-        >
-          <MoreIcon size={13} />
-        </button>
+        {project.workspace !== false && (
+          <button
+            type="button"
+            className={`session-tree-group-action${menuOpen ? " is-active" : ""}`}
+            aria-label={t("sidebar.archivedProjectActions", { name: project.name })}
+            title={t("sidebar.archivedProjectActions", { name: project.name })}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(event) => {
+              event.stopPropagation();
+              handlers.current.onArchiveGroupMenu?.(project, event.currentTarget);
+            }}
+          >
+            <MoreIcon size={13} />
+          </button>
+        )}
       </span>
     </div>
   );

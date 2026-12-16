@@ -12,6 +12,7 @@ import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolb
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { TabBar, type Tab } from "./TabBar";
+import { LiveServersButton } from "./LiveServersButton";
 import { LongLivedUiTab } from "./LongLivedUiTab";
 import { LONG_LIVED_UI_TAB_PREFIX, type LongLivedUiFeed, type LongLivedUiTab as LongLivedUiTabInfo } from "@/lib/long-lived-ui-feed";
 import { movePanelTab, orderPanelTabs, panelTabAfterClosing } from "@/lib/panel-tab-order";
@@ -435,6 +436,8 @@ export function AppShell() {
   }, []);
 
   // Single active panel — only one dropdown open at a time
+  // Whether the top bar's Go Live list has anything to show: it then takes the free space the file toggle would.
+  const [liveServersShown, setLiveServersShown] = useState(false);
   const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "debug" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
@@ -2452,7 +2455,7 @@ export function AppShell() {
         data-mobile-toolbar-file={mobile ? "true" : undefined}
         style={{
           // With a chat the Debug button is right-aligned instead (renderDebugButton).
-          marginLeft: !mobile && !showChat ? "auto" : 0,
+          marginLeft: !mobile && !showChat && !liveServersShown ? "auto" : 0,
           display: "flex", alignItems: "center", justifyContent: "center",
           width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
           visibility: covered ? "hidden" : "visible",
@@ -2605,6 +2608,7 @@ export function AppShell() {
               {!isNarrowMobile && renderChatToolbarActions(true)}
               {!isNarrowMobile && renderDebugButton(true)}
               {renderSessionStatsButton(true)}
+              <LiveServersButton mobile onShownChange={setLiveServersShown} />
               {renderMainFileToggle(true)}
               {isNarrowMobile && mobileToolbarMoreOpen && (
                 <div
@@ -2643,6 +2647,11 @@ export function AppShell() {
               {renderChatToolbarActions(false)}
               {renderDebugButton(false)}
               {renderSessionStatsButton(false)}
+              <LiveServersButton
+                mobile={false}
+                pushRight={!showChat}
+                onShownChange={setLiveServersShown}
+              />
             </>
           )}
           {!isMobile && renderMainFileToggle(false)}

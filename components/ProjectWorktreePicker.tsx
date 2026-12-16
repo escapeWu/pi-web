@@ -384,15 +384,16 @@ export function ProjectWorktreePicker({
       {
         type: "item",
         id: "default-directory",
-        label: t("sidebar.useDefaultDirectory"),
+        label: t("sidebar.defaultWorkspace"),
         icon: <FolderIcon size={13} />,
         onSelect: () => onUseDefaultDirectory(),
       },
       {
+        // Binds the picked directory as a new workspace (the directory itself is never changed).
         type: "item",
         id: "open-folder",
-        label: t(classic ? "sidebar.customPath" : "sidebar.openOtherProject"),
-        icon: classic ? <PlusIcon size={13} /> : <FolderPlusIcon size={13} />,
+        label: t("sidebar.addWorkspace"),
+        icon: <FolderPlusIcon size={13} />,
         onSelect: () => onOpenFolder(menu?.opener ?? null),
       },
     ];

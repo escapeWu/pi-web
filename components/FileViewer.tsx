@@ -9,6 +9,7 @@ import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { useTheme } from "@/hooks/useTheme";
 import { usePrismLanguage } from "@/hooks/usePrismLanguages";
+import { useLiveServer } from "@/hooks/useLiveServer";
 import {
   DOCX_PREVIEW_MAX_BYTES,
   HTML_PREVIEW_MAX_BYTES,
@@ -1232,6 +1233,8 @@ function TextFileViewer({
   const [selectedLineRange, setSelectedLineRange] = useState<SelectedLineRange | null>(null);
   // Whole file for an HTML preview whose source view is still chunked.
   const [htmlFull, setHtmlFull] = useState<{ text?: string; error?: string } | null>(null);
+  // Go Live: the HTML file's folder served on localhost, so relative CSS / JS load.
+  const live = useLiveServer(filePath, /\.html?$/i.test(filePath));
 
   onStateChangeRef.current = onStateChange;
   const onOpenFileRef = useRef(onOpenFile);
@@ -1551,10 +1554,13 @@ function TextFileViewer({
     language,
     isHtml,
     isMarkdown,
-    hasPreview,
+    hasPreview: fileSourceViewHasPreview,
     effectiveDisplayMode,
     useLightweightSource,
   } = fileSourceView({ data, filePath, displayMode, hasGitDiff, isDeletedDiff, lineCount: sourceLines.length });
+  // A live server serves the whole folder itself, so Preview stays available
+  // even for an HTML file too large to fetch for the srcDoc preview.
+  const hasPreview = fileSourceViewHasPreview || (isHtml && !!live.url);
 
   useEffect(() => {
     // HTML gets the same rendered-first treatment as markdown: a generated page
@@ -1577,11 +1583,21 @@ function TextFileViewer({
     }
   }, [data, isDelimitedTable, updateDisplayMode]);
 
+  // A live server keeps Preview available for an HTML file too large for the
+  // srcDoc preview; once it is stopped (from the top bar too), fall back to
+  // Source instead of leaving Preview pointing at nothing.
+  useEffect(() => {
+    if (data && displayMode === "preview" && !hasPreview && (!isHtml || live.supported)) {
+      updateDisplayMode("source");
+    }
+  }, [data, displayMode, hasPreview, isHtml, live.supported, updateDisplayMode]);
+
   // Large HTML: the source view loads 256 KB chunks, but a half document cannot
   // render, so the preview fetches the whole file once. A new `data` (watch
   // change, reload) refetches it; the previous page stays up meanwhile, so a
   // live change does not flash "Loading".
   const needsHtmlFull = displayMode === "preview"
+    && !live.url
     && data?.language === "html"
     && data.truncated
     && data.size <= HTML_PREVIEW_MAX_BYTES;
@@ -1934,6 +1950,53 @@ function TextFileViewer({
             </div>
           )}
 
+          {!editing && isHtml && !isDeletedDiff && live.supported && (
+            <div className="file-viewer-mode-switch">
+              {live.url ? (
+                <>
+                  <a
+                    href={live.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="file-viewer-mode-button"
+                    title={live.remote ? t("i18n.openLiveTabShared") : `${t("i18n.openLiveTab")} · ${live.url}`}
+                    style={{ display: "inline-flex", alignItems: "center", gap: 5, textDecoration: "none", color: "var(--text)" }}
+                  >
+                    <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: "50%", background: "#4ade80" }} />
+                    {live.remote ? t("i18n.liveShared") : new URL(live.url).host}
+                  </a>
+                  <button
+                    type="button"
+                    className="file-viewer-mode-button"
+                    disabled={live.busy}
+                    onClick={() => {
+                      void live.stop();
+                      if (!(data && (!data.truncated || data.size <= HTML_PREVIEW_MAX_BYTES))) updateDisplayMode("source");
+                    }}
+                    style={{ background: "transparent", color: "var(--text-muted)" }}
+                  >
+                    {t("i18n.stopLive")}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="file-viewer-mode-button"
+                  disabled={live.busy}
+                  title={live.error ? `${t("i18n.liveFailed")}: ${live.error}` : t("i18n.goLiveHint")}
+                  onClick={() => {
+                    void live.start().then((url) => {
+                      if (url) updateDisplayMode("preview");
+                    });
+                  }}
+                  style={{ background: "transparent", color: live.error ? "#f87171" : "var(--text-muted)" }}
+                >
+                  {t("i18n.goLive")}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="file-viewer-actions">
             {!editing && !isBinary && !isDeletedDiff && data?.edit && (
               <button
@@ -2082,6 +2145,19 @@ function TextFileViewer({
             prismReady={prismReady}
             isDark={isDark}
             layout={diffLayout}
+          />
+        ) : isHtml && effectiveDisplayMode === "preview" && live.url ? (
+          <iframe
+            key={live.url}
+            src={live.url}
+            // On localhost the page has an origin of its own, apart from Pi Web's. A
+            // remote one is served from Pi Web's origin, so it stays sandboxed
+            // without allow-same-origin: its scripts must never act as Pi Web.
+            sandbox={live.remote
+              ? "allow-scripts allow-forms allow-popups allow-modals allow-downloads"
+              : "allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads"}
+            style={{ width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
+            title={t("i18n.htmlPreview")}
           />
         ) : isHtml && effectiveDisplayMode === "preview" && data?.truncated && !htmlFull?.text ? (
           <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12 }}>

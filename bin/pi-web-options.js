@@ -37,7 +37,10 @@ const COMMAND_OPTIONS = {
   stop: { port: { type: "string", short: "p" } },
   open: { port: { type: "string", short: "p" } },
   update: { check: { type: "boolean" } },
+  "2fa": { force: { type: "boolean" } },
 };
+
+const TWO_FACTOR_ACTIONS = ["setup", "status", "disable"];
 
 function getHelpText() {
   return `Usage: pi-web [command] [options]
@@ -50,6 +53,9 @@ Commands:
   stop [--port <port>]       Stop a running server
   open [--port <port>]       Open a running server in the browser
   update [--check]           Update a global npm install to the latest version
+  2fa setup [--force]        Turn on a second login factor (authenticator app code)
+  2fa status                 Show whether the second login factor is on
+  2fa disable                Turn the second login factor off
 
 Options:
   -p, --port <port>          Server port (default: 30141, or PORT)
@@ -63,6 +69,7 @@ Environment:
   PI_WEB_NO_OPEN             Set to 1/true/yes/on to disable browser open
   PI_WEB_APP_NAME            PWA manifest name (trimmed; default Pi Web)
   PI_WEB_PASSWORD            Enable browser password login and API Basic Auth
+                             (Basic Auth is refused while 2fa is on)
   PI_WEB_ALLOWED_HOSTS       Extra exact proxy/custom hostnames, comma-separated
   PI_WEB_FRAME_ANCESTORS     Other origins allowed to embed Pi Web in an iframe, comma-separated
   PI_WEB_SKIP_VERSION_CHECK  Set to 1 to disable Pi Web update checks
@@ -88,17 +95,24 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
   }
 
   let values;
+  let positionals;
   try {
-    ({ values } = parseArgs({
+    ({ values, positionals } = parseArgs({
       args: args.slice(1),
       options: { ...COMMAND_OPTIONS[command], help: { type: "boolean", short: "h" } },
       strict: true,
-      allowPositionals: false,
+      allowPositionals: command === "2fa",
     }));
   } catch (error) {
     throw toParseError(error);
   }
   if (values.help) return { command, help: true };
+  if (command === "2fa") {
+    if (positionals.length !== 1 || !TWO_FACTOR_ACTIONS.includes(positionals[0])) {
+      throw new Error(`Usage: pi-web 2fa <${TWO_FACTOR_ACTIONS.join(" | ")}>\nUse --help to see available options.`);
+    }
+    return { command, help: false, action: positionals[0], force: values.force === true };
+  }
   return {
     command,
     help: false,

@@ -109,6 +109,9 @@ async function runCommand(options, {
         log,
         error,
       });
+    case "2fa":
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      return require("./pi-web-2fa").runTwoFactorCommand(options, { log, error });
     default:
       error(`Unknown command: ${options.command}`);
       return 1;

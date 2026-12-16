@@ -70,9 +70,36 @@ export const PINNED_MORE_KEY = "pinned";
 
 /**
  * `name` is what the sidebar shows: the user's display name for the project
- * (`customName`, from its group menu's Rename…), else its folder's name.
+ * (`customName`, from its group menu's Rename…), else its workspace label
+ * (the default workspace's localized name), else its folder's name. `workspace`
+ * is false only for the ungrouped bucket (`UNGROUPED_KEY`), which is no
+ * workspace: it has no menu, no "+" and cannot be dragged. `defaultWorkspace`
+ * marks the default workspace, which cannot be deleted.
  */
-export interface SidebarProject { key: string; root: string; name: string; customName: string | null; pinned: boolean; current: boolean }
+export interface SidebarProject {
+  key: string;
+  root: string;
+  name: string;
+  customName: string | null;
+  pinned: boolean;
+  current: boolean;
+  workspace: boolean;
+  defaultWorkspace: boolean;
+}
+
+/** One workspace the sidebar groups by (the server's list, `lib/workspaces-shared.ts`). */
+export interface SidebarWorkspace {
+  /** projectKey of its directory: the family key its sessions group under. */
+  key: string;
+  root: string;
+  /** Name shown while the user has not renamed it (the default workspace's localized name). */
+  label?: string;
+  /** The default workspace: never removable, labeled by `label`. */
+  defaultWorkspace?: boolean;
+}
+
+/** The group key of the ungrouped bucket: families of no workspace collect under it. */
+export const UNGROUPED_KEY = "\u0000ungrouped";
 export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; unread: boolean; selected: boolean; transient: boolean }
 /** Where a session row is: the pinned section, its project's group, the recent list, the archive view. */
 export type SessionRowContext = "pinned" | "group" | "recent" | "archive";
@@ -111,6 +138,15 @@ export interface SessionTreeInput {
   /** Families revealed beyond the base limit by "show more", per projectKey or PINNED_MORE_KEY. */
   moreShown: Readonly<Record<string, number>>;
   pinnedCollapsed: boolean;
+  /**
+   * The workspace list the sidebar shows, in its order: only these become
+   * groups. Families of other directories collect in the ungrouped bucket
+   * (UNGROUPED_KEY) at the bottom. When omitted, every discovered project is
+   * a group and no bucket is built (the behavior before workspaces).
+   */
+  workspaces?: readonly SidebarWorkspace[];
+  /** The ungrouped bucket's label when `workspaces` is given; "Ungrouped" when omitted. */
+  ungroupedLabel?: string;
   /** "projects" when omitted. */
   listMode?: SidebarListMode;
   /** The recent list's inputs: see RecentListInput. */
@@ -214,13 +250,13 @@ export function projectNameOf(root: string): string {
   return trimmed.slice(separator + 1);
 }
 
-/** Explicit choice wins; by default the current and pinned projects are open. */
+/** Explicit choice wins; by default the current and pinned projects are open, and the ungrouped bucket is open. */
 export function isGroupExpanded(project: SidebarProject, groupExpansion: Readonly<Record<string, boolean>>): boolean {
   if (Object.hasOwn(groupExpansion, project.key)) {
     const choice = groupExpansion[project.key];
     if (typeof choice === "boolean") return choice;
   }
-  return project.current || project.pinned;
+  return project.current || project.pinned || project.workspace === false;
 }
 
 /**
@@ -318,9 +354,16 @@ function familyProjectRoot(family: SessionFamily): string {
 function createProjectResolver(
   uiState: SessionUiState,
   currentProject: { key: string; root: string } | null,
+  options: {
+    workspaces?: ReadonlyMap<string, SidebarWorkspace>;
+    /** The current project is no workspace: the ungrouped bucket counts as current. */
+    ungroupedCurrent?: boolean;
+    ungroupedLabel?: string;
+  } = {},
 ) {
   const roots = new Map<string, string>();
   const projects = new Map<string, SidebarProject>();
+  const { workspaces, ungroupedCurrent = false, ungroupedLabel } = options;
 
   return {
     noteFamily(family: SessionFamily) {
@@ -330,20 +373,38 @@ function createProjectResolver(
     get(key: string): SidebarProject {
       const cached = projects.get(key);
       if (cached) return cached;
+      const customName = storedProjectName(uiState, key) ?? null;
+      if (key === UNGROUPED_KEY) {
+        const project: SidebarProject = {
+          key,
+          root: "",
+          name: customName ?? ungroupedLabel ?? "Ungrouped",
+          customName,
+          pinned: false,
+          current: ungroupedCurrent,
+          workspace: false,
+          defaultWorkspace: false,
+        };
+        projects.set(key, project);
+        return project;
+      }
+      const workspace = workspaces?.get(key);
       const pinnedEntry = Object.hasOwn(uiState.projects, key) ? uiState.projects[key] : undefined;
       const current = currentProject !== null && currentProject.key === key;
-      const root = roots.get(key)
+      const root = workspace?.root
+        ?? roots.get(key)
         ?? (current ? currentProject.root : undefined)
         ?? pinnedEntry?.root
         ?? key;
-      const customName = storedProjectName(uiState, key) ?? null;
       const project: SidebarProject = {
         key,
         root,
-        name: customName ?? projectNameOf(root),
+        name: customName ?? workspace?.label ?? projectNameOf(root),
         customName,
         pinned: pinnedEntry !== undefined,
         current,
+        workspace: true,
+        defaultWorkspace: workspace?.defaultWorkspace === true,
       };
       projects.set(key, project);
       return project;
@@ -489,12 +550,21 @@ function moreRowState(total: number, visible: number, revealed: number): { hidde
 export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
   const { uiState, runningIds, currentProject } = input;
   const families = listSessionFamilies(input.sessions);
-  const resolver = createProjectResolver(uiState, currentProject);
+  const workspaceByKey = input.workspaces
+    ? new Map(input.workspaces.map((workspace) => [workspace.key, workspace]))
+    : null;
+  const resolver = createProjectResolver(uiState, currentProject, {
+    workspaces: workspaceByKey ?? undefined,
+    ungroupedCurrent: workspaceByKey !== null && currentProject !== null && !workspaceByKey.has(currentProject.key),
+    ungroupedLabel: input.ungroupedLabel,
+  });
 
   let archivedCount = 0;
   const pinnedFamilies: SessionFamily[] = [];
   // Live families outside the pinned section, newest first: the recent list's.
   const otherFamilies: SessionFamily[] = [];
+  // Live families of directories that are no workspace (workspace mode only).
+  const ungroupedFamilies: SessionFamily[] = [];
   // Insertion order follows family activity (newest first).
   const projectFamilies = new Map<string, SessionFamily[]>();
   const projectActivity = new Map<string, number>();
@@ -516,6 +586,10 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
       continue;
     }
     otherFamilies.push(family);
+    if (workspaceByKey !== null && !workspaceByKey.has(key)) {
+      ungroupedFamilies.push(family);
+      continue;
+    }
     const list = projectFamilies.get(key);
     if (list) list.push(family);
     else projectFamilies.set(key, [family]);
@@ -545,15 +619,27 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
   }
 
   // Projects: live non-pinned families, the current project, pinned projects.
-  const projectKeys: string[] = [...projectFamilies.keys()];
-  const seen = new Set(projectKeys);
-  const addKey = (key: string) => {
-    if (seen.has(key)) return;
-    seen.add(key);
-    projectKeys.push(key);
-  };
-  if (currentProject) addKey(currentProject.key);
-  for (const key of Object.keys(uiState.projects)) addKey(key);
+  // With a workspace list, the groups are that list alone: every other
+  // project's families went to the ungrouped bucket.
+  const projectKeys: string[] = [];
+  if (input.workspaces) {
+    const seen = new Set<string>();
+    for (const workspace of input.workspaces) {
+      if (seen.has(workspace.key)) continue;
+      seen.add(workspace.key);
+      projectKeys.push(workspace.key);
+    }
+  } else {
+    projectKeys.push(...projectFamilies.keys());
+    const seen = new Set(projectKeys);
+    const addKey = (key: string) => {
+      if (seen.has(key)) return;
+      seen.add(key);
+      projectKeys.push(key);
+    };
+    if (currentProject) addKey(currentProject.key);
+    for (const key of Object.keys(uiState.projects)) addKey(key);
+  }
 
   const projects = projectKeys.map((key) => resolver.get(key));
   // A Map: a stored key such as "constructor" must not find a prototype member.
@@ -622,9 +708,30 @@ export function buildSessionTree(input: SessionTreeInput): SessionTreeModel {
     }
   }
 
+  // The ungrouped bucket follows the workspaces: its families are every
+  // directory that is no workspace.
+  if (ungroupedFamilies.length > 0) {
+    if (orderedProjects.length > 0) rows.push({ kind: "spacer", key: `group-spacer:${UNGROUPED_KEY}` });
+    const ungrouped = resolver.get(UNGROUPED_KEY);
+    const expanded = isGroupExpanded(ungrouped, input.groupExpansion);
+    const { running, awaiting, unread } = activityCounts(ungroupedFamilies, input);
+    rows.push({ kind: "group", key: `group:${UNGROUPED_KEY}`, project: ungrouped, expanded, running, awaiting, unread });
+    if (expanded) {
+      const { visible, revealed, nextShown } = visibleFamilies(
+        ungroupedFamilies,
+        GROUP_VISIBLE_LIMIT,
+        shownMoreFor(input.moreShown, UNGROUPED_KEY),
+        input,
+      );
+      for (const family of visible) rows.push(sessionRow(family, "group", ungrouped, input));
+      const more = moreRowState(ungroupedFamilies.length, visible.length, revealed);
+      if (more) rows.push({ kind: "group-more", key: `more:${UNGROUPED_KEY}`, projectKey: UNGROUPED_KEY, ...more, nextShown });
+    }
+  }
+
   // One spacer parts the groups from the footer, as one parts the pinned
   // section from them.
-  if (orderedProjects.length > 0) rows.push({ kind: "spacer", key: "footer-spacer" });
+  if (orderedProjects.length > 0 || ungroupedFamilies.length > 0) rows.push({ kind: "spacer", key: "footer-spacer" });
   rows.push({ kind: "footer-open", key: "footer-open" });
   if (archivedCount > 0) rows.push({ kind: "footer-archived", key: "footer-archived", count: archivedCount });
 
@@ -708,19 +815,27 @@ export function nextProjectKeysToRecord(toRecord: readonly string[], sent: Reado
  * own choice, lib/sidebar-prefs.ts); folded, only its header shows.
  */
 export function buildArchiveRows(
-  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId" | "currentProject">
+  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId" | "currentProject" | "workspaces" | "ungroupedLabel">
     & { collapsed?: ReadonlySet<string> },
 ): SidebarRow[] {
   const { uiState, runningIds } = input;
   const flags: FamilyFlagsInput = input;
-  const resolver = createProjectResolver(uiState, input.currentProject);
+  const workspaceByKey = input.workspaces
+    ? new Map(input.workspaces.map((workspace) => [workspace.key, workspace]))
+    : null;
+  const resolver = createProjectResolver(uiState, input.currentProject, {
+    workspaces: workspaceByKey ?? undefined,
+    ungroupedLabel: input.ungroupedLabel,
+  });
   const groups = new Map<string, { newest: number; families: { family: SessionFamily; archivedAt: number }[] }>();
 
   for (const family of listSessionFamilies(input.sessions)) {
     if (!isFamilyArchived(family, uiState, runningIds)) continue;
     resolver.noteFamily(family);
     const archivedAt = finiteNumber(familyEntry(uiState, family.root.id)?.archivedAt) ?? 0;
-    const key = familyProjectKey(family);
+    const familyKey = familyProjectKey(family);
+    // With workspaces, archived families of no workspace collect in the ungrouped bucket.
+    const key = workspaceByKey !== null && !workspaceByKey.has(familyKey) ? UNGROUPED_KEY : familyKey;
     const group = groups.get(key);
     if (group) {
       group.families.push({ family, archivedAt });
@@ -731,9 +846,16 @@ export function buildArchiveRows(
   }
 
   const rows: SidebarRow[] = [];
-  const ordered = [...groups.entries()]
-    .map(([key, group], index) => ({ key, group, index }))
-    .sort((a, b) => compareDesc(a.group.newest, b.group.newest) || a.index - b.index);
+  const ordered = workspaceByKey !== null
+    ? [
+        ...input.workspaces!
+          .filter((workspace, index, list) => groups.has(workspace.key) && list.findIndex((item) => item.key === workspace.key) === index)
+          .map((workspace) => ({ key: workspace.key, group: groups.get(workspace.key)! })),
+        ...(groups.has(UNGROUPED_KEY) ? [{ key: UNGROUPED_KEY, group: groups.get(UNGROUPED_KEY)! }] : []),
+      ]
+    : [...groups.entries()]
+      .map(([key, group], index) => ({ key, group, index }))
+      .sort((a, b) => compareDesc(a.group.newest, b.group.newest) || a.index - b.index);
   for (const { key, group } of ordered) {
     const project = resolver.get(key);
     const expanded = !input.collapsed?.has(key);
@@ -849,13 +971,13 @@ function isGroupMemberRow(row: SidebarRow): boolean {
   return row.kind === "group-more" || row.kind === "group-empty" || (row.kind === "session" && row.context === "group");
 }
 
-/** The group blocks of `rows`, top to bottom. */
+/** The group blocks of `rows`, top to bottom. The ungrouped bucket is no workspace: it is no drag block. */
 export function groupBlocks(rows: readonly SidebarRow[], offsets: readonly number[]): GroupBlock[] {
   const blocks: GroupBlock[] = [];
   let index = 0;
   while (index < rows.length) {
     const row = rows[index];
-    if (row.kind !== "group") {
+    if (row.kind !== "group" || row.project.workspace === false) {
       index++;
       continue;
     }
@@ -1101,20 +1223,23 @@ export interface SessionRowLocation {
  * no row for it: not in the list (a fresh session not saved yet) or archived.
  */
 export function locateSessionRow(
-  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "groupExpansion" | "pinnedCollapsed" | "listMode" | "recent">,
+  input: Pick<SessionTreeInput, "sessions" | "uiState" | "runningIds" | "groupExpansion" | "pinnedCollapsed" | "listMode" | "recent" | "workspaces">,
   sessionId: string,
 ): SessionRowLocation | null {
   const family = getSessionFamily(input.sessions, sessionId);
   if (!family || isFamilyArchived(family, input.uiState, input.runningIds)) return null;
-  const projectKey = familyProjectKey(family);
+  const rawProjectKey = familyProjectKey(family);
   if (isFamilyPinned(family, input.uiState, input.runningIds)) {
-    return { rowKey: `session:pinned:${family.root.id}`, projectKey, unfoldPinned: input.pinnedCollapsed, unfoldGroup: false, unfoldRecent: null };
+    return { rowKey: `session:pinned:${family.root.id}`, projectKey: rawProjectKey, unfoldPinned: input.pinnedCollapsed, unfoldGroup: false, unfoldRecent: null };
   }
   const recent = input.listMode === "recent" ? input.recent : undefined;
   if (recent) {
     const section = recentSectionOf(family, input.runningIds, recent.today);
-    return { rowKey: `session:recent:${family.root.id}`, projectKey, unfoldPinned: false, unfoldGroup: false, unfoldRecent: recent.collapsed.has(section) ? section : null };
+    return { rowKey: `session:recent:${family.root.id}`, projectKey: rawProjectKey, unfoldPinned: false, unfoldGroup: false, unfoldRecent: recent.collapsed.has(section) ? section : null };
   }
+  const projectKey = input.workspaces && !input.workspaces.some((workspace) => workspace.key === rawProjectKey)
+    ? UNGROUPED_KEY
+    : rawProjectKey;
   const unfoldGroup = Object.hasOwn(input.groupExpansion, projectKey) && input.groupExpansion[projectKey] === false;
   return { rowKey: `session:group:${family.root.id}`, projectKey, unfoldPinned: false, unfoldGroup, unfoldRecent: null };
 }

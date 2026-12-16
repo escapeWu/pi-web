@@ -39,13 +39,17 @@ export interface SessionCatalogOptions {
   refreshKey: number | undefined;
   /** Pins and archive changed in another window, at this revision (useSessionUiState). */
   noteUiRevision: (revision: number | null | undefined) => void;
+  /** The workspace list changed in another window, at this revision (useWorkspaces). */
+  noteWorkspaceRevision?: (revision: number | null | undefined) => void;
   /** Each list loaded, when it lands. */
   onSessionsLoaded?: (sessions: SessionInfo[]) => void;
 }
 
-export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded }: SessionCatalogOptions) {
+export function useSessionCatalog({ refreshKey, noteUiRevision, noteWorkspaceRevision, onSessionsLoaded }: SessionCatalogOptions) {
   const onSessionsLoadedRef = useRef(onSessionsLoaded);
   onSessionsLoadedRef.current = onSessionsLoaded;
+  const noteWorkspaceRevisionRef = useRef(noteWorkspaceRevision);
+  noteWorkspaceRevisionRef.current = noteWorkspaceRevision;
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   // Tracked in a ref only: the version is compared against the polled value to
   // decide whether the list needs reloading, and no render reads it.
@@ -204,6 +208,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
           completionNotificationSuppressedSessionIds?: string[];
           subagentsActiveSessionIds?: string[];
           sessionUiStateRevision?: number | null;
+          workspaceStateRevision?: number | null;
           serverNow?: number;
         };
         answeredAt = Date.now();
@@ -229,6 +234,8 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, onSessionsLoaded
         };
         // Pins and archive changed in another window: reload them.
         noteUiRevision(data.sessionUiStateRevision);
+        // Workspace list changed in another window: reload it.
+        noteWorkspaceRevisionRef.current?.(data.workspaceStateRevision);
         // The first summary may still be in flight (a cold disk): its version is
         // unknown, not stale, so a full scan must not supersede it.
         const summaryStartedAt = initialSummaryStartedAtRef.current;
