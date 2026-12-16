@@ -50,7 +50,10 @@ export { canonicalJson };
 //   on its next message without a reload. The prompt then waits up to 10 s for
 //   servers with `direct` tools still connecting, and Stop ends that wait;
 //   other servers connect in the background, and the SDK's extension waits
-//   for them when a codemode script or `tool_search` needs them.
+//   for them when a codemode script or `tool_search` needs them. With
+//   PI_WEB_MCP_WAIT_ALL=1 the prompt waits for those too (same 10 s, once per
+//   server), so the `codemode` section never renders a namespace as
+//   "connecting" and flips on the next prompt, which rewrites the prompt cache.
 // - A host that has not prompted for PI_WEB_MCP_IDLE_MS unregisters its servers.
 // - Project trust is read fresh on every sync too, never taken from the
 //   wrapper (see desiredServers()).
@@ -92,6 +95,16 @@ export function resolveMcpIdleMs(rawValue: string | undefined = process.env.PI_W
     console.warn(`[pi-web] invalid PI_WEB_MCP_IDLE_MS "${rawValue}", falling back to 10 minutes`);
   }
   return DEFAULT_MCP_IDLE_MS;
+}
+
+/**
+ * PI_WEB_MCP_WAIT_ALL: `1`, `true` or `on` makes a prompt wait (up to the prompt wait, once per server) for
+ * every server still connecting, not only those with `direct` tools. Without it a `codemode` server connects
+ * in the background, the `codemode` prompt section lists it as connecting, and the next prompt's section
+ * differs, which invalidates the provider's cached prompt prefix. Unset or anything else keeps the default.
+ */
+export function resolveMcpWaitAll(rawValue: string | undefined = process.env.PI_WEB_MCP_WAIT_ALL): boolean {
+  return rawValue !== undefined && ["1", "true", "on"].includes(rawValue.trim().toLowerCase());
 }
 
 // Hot reload re-evaluates this module; globalThis keeps one log line per error per process.
@@ -775,7 +788,8 @@ class HostInstance {
     await Promise.race([this.sync(), stopped]);
     if (signal.aborted || !wait) return;
     const connecting = [...this.attempts.values()].filter((attempt) =>
-      (attempt.declaresTools || attempt.restoreTools !== undefined) && !attempt.settled && !attempt.waited);
+      (this.options.waitForAll || attempt.declaresTools || attempt.restoreTools !== undefined)
+      && !attempt.settled && !attempt.waited);
     if (connecting.length === 0) return;
     const deadline = cancellableDelay(this.options.promptWaitMs);
     const timedOut = await Promise.race([
@@ -1211,6 +1225,8 @@ export interface McpHostOptions {
   mayReadProjectConfig?: (cwd: string) => boolean;
   idleMs?: number;
   promptWaitMs?: number;
+  /** Wait for every server still connecting, not only `direct` ones (`PI_WEB_MCP_WAIT_ALL`). */
+  waitForAll?: boolean;
   /** How long an unregister waits for the extension to open the connection it will close. */
   replaceWaitMs?: number;
 }
@@ -1228,6 +1244,7 @@ export class McpHost {
     this.options = {
       idleMs: resolveMcpIdleMs(),
       promptWaitMs: PROMPT_WAIT_MS,
+      waitForAll: resolveMcpWaitAll(),
       replaceWaitMs: REPLACE_WAIT_MS,
       ...options,
       mayReadProjectConfig: options.mayReadProjectConfig ?? ((cwd) => mayReadProjectConfigNow(cwd, options.agentDir)),

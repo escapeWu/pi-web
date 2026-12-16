@@ -104,7 +104,7 @@ Pass other supported variables through the service's `environment:` section. Com
 Then set `PI_WEB_APP_NAME=Work Pi` in `.env` and run `docker compose up -d` to recreate the service with the updated environment. `docker compose restart` retains the container's existing environment. Apply the same explicit mapping for the optional variables below:
 
 - `PI_WEB_APP_NAME`: PWA manifest name.
-- `PI_WEB_IDLE_TIMEOUT_MS`, `PI_WEB_SHUTDOWN_DEADLINE_MS`, `PI_WEB_MCP_IDLE_MS`: session/MCP lifecycle timings.
+- `PI_WEB_IDLE_TIMEOUT_MS`, `PI_WEB_SHUTDOWN_DEADLINE_MS`, `PI_WEB_MCP_IDLE_MS`: session/MCP lifecycle timings. `PI_WEB_MCP_WAIT_ALL=1`: a prompt also waits (up to 10 s, once per server) for `codemode`/`deferred` MCP servers still connecting, which keeps the prompt's `codemode` section, and the provider's prompt cache, stable.
 - `PI_CODEMODE_MAX_WORKERS`: Pi code-mode worker limit.
 - `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`: outbound proxy configuration.
 - `PI_OFFLINE`: disable online model-catalog, plugin and Pi Web update checks.
