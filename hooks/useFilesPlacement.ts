@@ -6,11 +6,14 @@ import { createStoredChoice } from "./useStoredChoice";
  */
 export type FilesPlacement = "below" | "tab" | "panel";
 
-export const FILES_PLACEMENT_STORAGE_KEY = "pi-web:sidebar-files-placement";
-export const FILES_PLACEMENT_DEFAULT: FilesPlacement = "below";
+// The key is new on purpose: the file browser moved to the right panel for everyone, and a
+// choice saved under the old key (made when the right panel was not an option) must not hold it
+// back. A deliberate choice made in Settings is saved under this key and kept.
+export const FILES_PLACEMENT_STORAGE_KEY = "pi-web:files-placement";
+export const FILES_PLACEMENT_DEFAULT: FilesPlacement = "panel";
 
 export function parseFilesPlacement(raw: string | null): FilesPlacement {
-  return raw === "tab" || raw === "panel" ? raw : FILES_PLACEMENT_DEFAULT;
+  return raw === "below" || raw === "tab" || raw === "panel" ? raw : FILES_PLACEMENT_DEFAULT;
 }
 
 const placement = createStoredChoice(FILES_PLACEMENT_STORAGE_KEY, parseFilesPlacement, FILES_PLACEMENT_DEFAULT);

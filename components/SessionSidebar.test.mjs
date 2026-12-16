@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { createJiti } from "jiti";
 
-const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
+// The real useFilesPlacement answers "panel" by default, where the sidebar shows sessions alone;
+// this file's tests are of the stacked layout (files below the sessions), so the hook is aliased
+// to a fixture that answers "below" (the alias form is explained in SessionSidebar.tabs.test.mjs).
+const placementHook = fileURLToPath(new URL("../hooks/useFilesPlacement", import.meta.url))
+  .replaceAll("\\", "/")
+  .replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+const jiti = createJiti(import.meta.url, {
+  jsx: { runtime: "automatic" },
+  tsconfigPaths: true,
+  alias: { [placementHook]: fileURLToPath(new URL("./__fixtures__/files-placement-below.mjs", import.meta.url)) },
+});
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
@@ -411,7 +422,7 @@ test("below the sessions the picker is one row under the header row, lined up wi
 test("the layout, the tab and the fold chosen last never change the first render, which matches the server's", () => {
   const serverHtml = render();
   const saved = {
-    "pi-web:sidebar-files-placement": "tab",
+    "pi-web:files-placement": "tab",
     "pi-web:sidebar-tab": "files",
     "pi-web:sidebar-files-collapsed": "true",
     "pi-web:sidebar-groups-v2": JSON.stringify({ "/work/alpha": false }),

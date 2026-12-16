@@ -11,7 +11,7 @@ const compile = (file) => new Script(`(function (exports, require) {\n${ts.trans
 }).outputText}\n})`);
 const script = compile("./useFilesPlacement.ts");
 const storeScript = compile("./useStoredChoice.ts");
-const KEY = "pi-web:sidebar-files-placement";
+const KEY = "pi-web:files-placement";
 
 // A fresh module per fixture: the store caches the choice at module level. The
 // stand-in useSyncExternalStore subscribes once, as a mounted component does,
@@ -61,18 +61,18 @@ function fixture({ initial = {}, blocked = false, server = false } = {}) {
   };
 }
 
-test("only a saved \"tab\" or \"panel\" moves the files out from under the sessions", () => {
+test("the file browser lives in the right panel unless a placement was chosen", () => {
   const store = fixture();
-  for (const [raw, expected] of [[null, "below"], ["below", "below"], ["tab", "tab"], ["panel", "panel"], ["Panel", "below"], ["Tab", "below"], ["", "below"]]) {
+  for (const [raw, expected] of [[null, "panel"], ["below", "below"], ["tab", "tab"], ["panel", "panel"], ["Panel", "panel"], ["Tab", "panel"], ["", "panel"]]) {
     assert.equal(store.parseFilesPlacement(raw), expected, String(raw));
   }
   assert.equal(store.FILES_PLACEMENT_STORAGE_KEY, KEY);
-  assert.equal(store.FILES_PLACEMENT_DEFAULT, "below");
+  assert.equal(store.FILES_PLACEMENT_DEFAULT, "panel");
 });
 
 test("the server renders the default without touching browser APIs", () => {
   const store = fixture({ server: true, initial: { [KEY]: "tab" } });
-  assert.equal(store.useFilesPlacement(), "below");
+  assert.equal(store.useFilesPlacement(), "panel");
 });
 
 test("a saved choice is restored, and a new one is saved and announced", () => {
@@ -88,18 +88,18 @@ test("a saved choice is restored, and a new one is saved and announced", () => {
 
 test("another tab's choice for this key, or a cleared storage, is followed", () => {
   const store = fixture();
-  assert.equal(store.useFilesPlacement(), "below");
+  assert.equal(store.useFilesPlacement(), "panel");
   const onStorage = store.events.get("storage");
   store.stored.set(KEY, "tab");
   onStorage({ key: "pi-web:sidebar-tab" });
-  assert.equal(store.useFilesPlacement(), "below", "another key is not this choice");
+  assert.equal(store.useFilesPlacement(), "panel", "another key is not this choice");
   assert.equal(store.notifications, 0);
   onStorage({ key: KEY });
   assert.equal(store.useFilesPlacement(), "tab");
   assert.equal(store.notifications, 1);
   store.stored.clear();
   onStorage({ key: null });
-  assert.equal(store.useFilesPlacement(), "below");
+  assert.equal(store.useFilesPlacement(), "panel");
   assert.equal(store.notifications, 2);
   store.unmount();
   assert.equal(store.events.size, 0, "the last consumer stops listening");
@@ -107,7 +107,7 @@ test("another tab's choice for this key, or a cleared storage, is followed", () 
 
 test("a choice made while nobody listened is read again by the next consumer", () => {
   const store = fixture();
-  assert.equal(store.useFilesPlacement(), "below");
+  assert.equal(store.useFilesPlacement(), "panel");
   store.unmount();
   store.stored.set(KEY, "tab");
   assert.equal(store.useFilesPlacement(), "tab");
@@ -115,7 +115,7 @@ test("a choice made while nobody listened is read again by the next consumer", (
 
 test("blocked storage leaves the default, and a choice still applies for the page", () => {
   const store = fixture({ blocked: true });
-  assert.equal(store.useFilesPlacement(), "below");
+  assert.equal(store.useFilesPlacement(), "panel");
   store.setFilesPlacement("tab");
   assert.equal(store.useFilesPlacement(), "tab");
   assert.equal(store.notifications, 1);
@@ -123,7 +123,7 @@ test("blocked storage leaves the default, and a choice still applies for the pag
 
 test("a choice that could not be saved still applies when the last consumer unmounts and another mounts", () => {
   const store = fixture({ blocked: true });
-  assert.equal(store.useFilesPlacement(), "below");
+  assert.equal(store.useFilesPlacement(), "panel");
   store.setFilesPlacement("tab");
   store.unmount();
   assert.equal(store.useFilesPlacement(), "tab", "the page keeps the choice, as it did before the store was shared");
