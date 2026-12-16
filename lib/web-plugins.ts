@@ -240,11 +240,18 @@ export function resolveWebCardModule(sourceInfo: unknown, entry: string): WebCar
 
 declare global {
   var __piWebCardsByCwd: Map<string, Map<string, WebCard>> | undefined;
+  var __piWebPanelEntriesByCwd: Map<string, PanelEntry[]> | undefined;
+  var __piWebGlobalPanelEntries: PanelEntry[] | undefined;
 }
 
 function cardsByCwd(): Map<string, Map<string, WebCard>> {
   globalThis.__piWebCardsByCwd ??= new Map();
   return globalThis.__piWebCardsByCwd;
+}
+
+function panelEntriesByCwd(): Map<string, PanelEntry[]> {
+  globalThis.__piWebPanelEntriesByCwd ??= new Map();
+  return globalThis.__piWebPanelEntriesByCwd;
 }
 
 /**
@@ -258,6 +265,23 @@ export function rememberWebCards(cwd: string, cards: ReadonlyMap<string, WebCard
 
 export function recalledWebCards(cwd: string): Map<string, WebCard> {
   return new Map(cardsByCwd().get(cwd) ?? []);
+}
+
+export function rememberPanelEntries(cwd: string, entries: readonly PanelEntry[]): void {
+  if (entries.length === 0) panelEntriesByCwd().delete(cwd);
+  else panelEntriesByCwd().set(cwd, entries.map((entry) => ({ ...entry })));
+}
+
+export function recalledPanelEntries(cwd: string): PanelEntry[] {
+  return (panelEntriesByCwd().get(cwd) ?? []).map((entry) => ({ ...entry }));
+}
+
+export function rememberGlobalPanelEntries(entries: readonly PanelEntry[]): void {
+  globalThis.__piWebGlobalPanelEntries = entries.map((entry) => ({ ...entry }));
+}
+
+export function recalledGlobalPanelEntries(): PanelEntry[] {
+  return (globalThis.__piWebGlobalPanelEntries ?? []).map((entry) => ({ ...entry }));
 }
 
 export type WebCardModule =

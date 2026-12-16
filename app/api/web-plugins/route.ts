@@ -1,6 +1,16 @@
 import { NextResponse } from "next/server";
+import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { getLiveRpcSession } from "@/lib/rpc-manager";
-import { isWebCardToolName, readWebCardModule, recalledWebCards, type WebCard, type WebCardModuleRef } from "@/lib/web-plugins";
+import {
+  isWebCardToolName,
+  readWebCardModule,
+  recalledGlobalPanelEntries,
+  recalledPanelEntries,
+  recalledWebCards,
+  type PanelEntry,
+  type WebCard,
+  type WebCardModuleRef,
+} from "@/lib/web-plugins";
 
 export const dynamic = "force-dynamic";
 
@@ -30,13 +40,29 @@ export async function GET(request: Request) {
     return moduleResponse(card);
   }
 
-  const cards = sessionCards(url.searchParams.get("session"), url.searchParams.get("cwd"));
+  const sessionId = url.searchParams.get("session");
+  const cwd = url.searchParams.get("cwd");
+  const cards = sessionCards(sessionId, cwd);
   const tool = url.searchParams.get("tool");
 
   if (tool === null) {
-    // Entries are a live session's: they name commands, which a session read without a runtime lacks.
-    const sessionId = url.searchParams.get("session");
-    const entries = (sessionId ? getLiveRpcSession(sessionId) : undefined)?.ui.getPanelEntries() ?? [];
+    const live = sessionId ? getLiveRpcSession(sessionId) : undefined;
+    let entries: PanelEntry[];
+    if (live) {
+      entries = live.ui.getPanelEntries();
+    } else {
+      const recalled = cwd ? recalledPanelEntries(cwd) : [];
+      if (recalled.length > 0) {
+        entries = recalled;
+      } else {
+        try {
+          await getModelRuntimeWithExtensions();
+        } catch {
+          // Fall back to whatever global entries are already cached.
+        }
+        entries = recalledGlobalPanelEntries();
+      }
+    }
     return NextResponse.json(
       { cards: Array.from(cards.keys()).sort(), entries },
       { headers: { "Cache-Control": "no-store" } },

@@ -1,12 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { useWebCardPermission } from "@/hooks/useWebCardPermission";
+import { copyText } from "@/lib/clipboard";
 import {
   parseWebCardFrameMessage,
   WEB_CARD_MAX_HEIGHT,
   WEB_CARD_READY_TIMEOUT_MS,
   WEB_CARD_THEME_VARIABLES,
+  webCardSandboxAttribute,
   webCardShellHtml,
   type WebCardHostMessage,
   type WebCardSnapshot,
@@ -84,6 +87,9 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   onFailed: () => void;
 }) {
   const { locale } = useI18n();
+  const permission = useWebCardPermission();
+  const permissionRef = useRef(permission);
+  permissionRef.current = permission;
   const appTheme = useAppTheme();
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [code, setCode] = useState<string | null>(null);
@@ -92,7 +98,13 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   const [frameLoaded, setFrameLoaded] = useState(false);
   const failedRef = useRef(false);
   const initSentRef = useRef(false);
-  const shell = useMemo(() => webCardShellHtml({ fill }), [fill]);
+  const shell = useMemo(() => webCardShellHtml({ fill, permission }), [fill, permission]);
+
+  useLayoutEffect(() => {
+    initSentRef.current = false;
+    setFrameLoaded(false);
+    setReady(false);
+  }, [shell]);
 
   const snapshot: WebCardSnapshot = useMemo(() => ({
     ...(tool ? { tool } : {}),
@@ -167,6 +179,18 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
           if (id) onMessage?.(id, message.message);
           break;
         }
+        case "pi-web-card:open-url": {
+          if (permissionRef.current !== "strict") {
+            window.open(message.url, "_blank", "noopener,noreferrer");
+          }
+          break;
+        }
+        case "pi-web-card:copy": {
+          if (permissionRef.current !== "strict") {
+            void copyText(message.text).catch(() => {});
+          }
+          break;
+        }
       }
     };
     window.addEventListener("message", onFrameMessage);
@@ -187,7 +211,7 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
       ref={frameRef}
       title={title}
       srcDoc={shell}
-      sandbox="allow-scripts"
+      sandbox={webCardSandboxAttribute(permission)}
       onLoad={() => setFrameLoaded(true)}
       data-web-card={title}
       style={{

@@ -1,8 +1,11 @@
 // The page a web plugin's card runs in (ADR 0008): a `srcDoc` iframe with
-// `sandbox="allow-scripts"` and never `allow-same-origin`, like the HTML preview. The shell
+// a configurable sandbox (`strict`, `standard`, or `permissive`), like the HTML preview. The shell
 // imports the card's module from a blob URL the page hands it, calls its default export with
 // the card, and talks to the page only by `postMessage`. Everything here is pi-web's own and
 // may change in any release; the module shape is the contract.
+
+/** Sandbox/capability level chosen in Settings › General (`hooks/useWebCardPermission.ts`). */
+export type WebCardPermission = "strict" | "standard" | "permissive";
 
 /** The app theme's variables a card gets, read from the page's root. */
 export const WEB_CARD_THEME_VARIABLES = [
@@ -27,8 +30,12 @@ export const WEB_CARD_THEME_VARIABLES = [
   "--font-mono",
 ] as const;
 
-/** A card's answer is JSON no longer than this; a bigger one is dropped. */
-export const WEB_CARD_MAX_MESSAGE_CHARS = 64 * 1024;
+/** A card's answer or props payload is JSON no longer than this; a bigger one is dropped. */
+export const WEB_CARD_MAX_MESSAGE_CHARS = 512 * 1024;
+/** Maximum length of a URL requested by `card.openUrl`. */
+export const WEB_CARD_MAX_URL_CHARS = 4096;
+/** Maximum length of text requested by `card.copyText`. */
+export const WEB_CARD_MAX_COPY_CHARS = 65_536;
 /** The tallest a card's frame grows before it scrolls inside. */
 export const WEB_CARD_MAX_HEIGHT = 720;
 /** How long a card has to load its module and call back before the page gives up on it. */
@@ -62,7 +69,9 @@ export type WebCardFrameMessage =
   | { type: "pi-web-card:error"; message: string }
   | { type: "pi-web-card:resize"; height: number }
   | { type: "pi-web-card:answer"; value?: unknown; cancelled?: boolean }
-  | { type: "pi-web-card:message"; message: unknown };
+  | { type: "pi-web-card:message"; message: unknown }
+  | { type: "pi-web-card:open-url"; url: string }
+  | { type: "pi-web-card:copy"; text: string };
 
 /** A value the frame sent, as JSON within the size cap; anything else is refused. */
 function frameJson(value: unknown): { ok: true; value: unknown } | { ok: false } {
@@ -78,7 +87,7 @@ function frameJson(value: unknown): { ok: true; value: unknown } | { ok: false }
 
 export function parseWebCardFrameMessage(data: unknown): WebCardFrameMessage | null {
   if (!data || typeof data !== "object") return null;
-  const message = data as { type?: unknown; message?: unknown; height?: unknown; cancelled?: unknown };
+  const message = data as { type?: unknown; message?: unknown; height?: unknown; cancelled?: unknown; url?: unknown; text?: unknown };
   switch (message.type) {
     case "pi-web-card:ready":
       return { type: "pi-web-card:ready" };
@@ -97,22 +106,63 @@ export function parseWebCardFrameMessage(data: unknown): WebCardFrameMessage | n
       const value = frameJson((data as { message?: unknown }).message);
       return value.ok && value.value !== undefined ? { type: "pi-web-card:message", message: value.value } : null;
     }
+    case "pi-web-card:open-url": {
+      if (typeof message.url !== "string" || message.url.length === 0 || message.url.length > WEB_CARD_MAX_URL_CHARS) return null;
+      try {
+        const parsed = new URL(message.url);
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+        return { type: "pi-web-card:open-url", url: parsed.toString() };
+      } catch {
+        return null;
+      }
+    }
+    case "pi-web-card:copy": {
+      if (typeof message.text !== "string" || message.text.length > WEB_CARD_MAX_COPY_CHARS) return null;
+      return { type: "pi-web-card:copy", text: message.text };
+    }
     default:
       return null;
   }
 }
 
-const SHELL_CSP = [
-  "default-src 'none'",
-  "script-src 'unsafe-inline' blob:",
-  "style-src 'unsafe-inline'",
-  "img-src data: blob:",
-  "font-src data:",
-  "media-src data: blob:",
-  "connect-src 'none'",
-  "form-action 'none'",
-  "base-uri 'none'",
-].join("; ");
+export function webCardSandboxAttribute(permission: WebCardPermission = "standard"): string {
+  switch (permission) {
+    case "strict":
+      return "allow-scripts";
+    case "permissive":
+      return "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals allow-downloads";
+    case "standard":
+    default:
+      return "allow-scripts allow-popups allow-popups-to-escape-sandbox";
+  }
+}
+
+export function webCardCsp(permission: WebCardPermission = "standard"): string {
+  if (permission === "permissive") {
+    return [
+      "default-src 'none'",
+      "script-src 'unsafe-inline' blob:",
+      "style-src 'unsafe-inline'",
+      "img-src data: blob: https: http:",
+      "font-src data: https: http:",
+      "media-src data: blob:",
+      "connect-src https: http:",
+      "form-action 'none'",
+      "base-uri 'none'",
+    ].join("; ");
+  }
+  return [
+    "default-src 'none'",
+    "script-src 'unsafe-inline' blob:",
+    "style-src 'unsafe-inline'",
+    "img-src data: blob:",
+    "font-src data:",
+    "media-src data: blob:",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "base-uri 'none'",
+  ].join("; ");
+}
 
 // Plain ES2017 in the frame: old Safari (16.2) parses it, and nothing here goes through SWC.
 const SHELL_SCRIPT = `
@@ -154,6 +204,16 @@ const SHELL_SCRIPT = `
       send: function (message) {
         if (!state || !state.waiting) return false;
         post({ type: "pi-web-card:message", message: message });
+        return true;
+      },
+      openUrl: function (url) {
+        if (typeof url !== "string" || !url) return false;
+        post({ type: "pi-web-card:open-url", url: url });
+        return true;
+      },
+      copyText: function (text) {
+        if (typeof text !== "string") return false;
+        post({ type: "pi-web-card:copy", text: text });
         return true;
       }
     };
@@ -207,9 +267,9 @@ html.fill #card { box-sizing: border-box; min-height: 100%; }
 `;
 
 /** `fill`: the card has the frame's whole height (a tab), instead of the frame fitting the card. */
-export function webCardShellHtml(options: { fill?: boolean } = {}): string {
+export function webCardShellHtml(options: { fill?: boolean; permission?: WebCardPermission } = {}): string {
   return `<!doctype html><html${options.fill ? ` class="fill"` : ""}><head><meta charset="utf-8">`
-    + `<meta http-equiv="Content-Security-Policy" content="${SHELL_CSP}">`
+    + `<meta http-equiv="Content-Security-Policy" content="${webCardCsp(options.permission)}">`
     + `<meta name="viewport" content="width=device-width, initial-scale=1">`
     + `<style>${SHELL_STYLE}</style></head>`
     + `<body><div id="card"></div><script>${SHELL_SCRIPT}</script></body></html>`;

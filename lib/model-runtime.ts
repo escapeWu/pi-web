@@ -1,5 +1,6 @@
 import {
   createAgentSessionServices,
+  createEventBus,
   getAgentDir,
   SettingsManager,
   type ModelRuntime,
@@ -11,6 +12,7 @@ import { rememberProviderModels } from "./deferred-provider-models";
 import { serializeByKey } from "./key-serializer";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
+import { rememberGlobalPanelEntries, rememberPanelEntries, resolvePanelEntries, WebPluginHost } from "./web-plugins";
 
 /**
  * ModelRuntime that also includes providers registered by extensions (an
@@ -27,10 +29,13 @@ import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trus
  */
 export async function createModelRuntimeWithExtensions(): Promise<ModelRuntime> {
   const agentDir = getAgentDir();
+  const eventBus = createEventBus();
+  const webPlugins = new WebPluginHost(eventBus);
   const services = await createAgentSessionServices({
     cwd: agentDir,
     agentDir,
     resourceLoaderOptions: {
+      eventBus,
       extensionFactories: [llamaCppExtension],
       // Only ModelRuntime is needed here; skip scanning skills/prompts/themes/context files.
       noSkills: true,
@@ -39,6 +44,10 @@ export async function createModelRuntimeWithExtensions(): Promise<ModelRuntime> 
       noContextFiles: true,
     },
   });
+  const commandNames = services.resourceLoader
+    .getExtensions()
+    .extensions.flatMap((extension) => Array.from(extension.commands.keys()));
+  rememberGlobalPanelEntries(resolvePanelEntries(webPlugins.getPanelEntries(), commandNames));
   await rememberProviderModels(services.modelRuntime);
   return services.modelRuntime;
 }
@@ -83,11 +92,14 @@ export async function getModelRuntimeForCwd(
     return getModelRuntimeWithExtensions();
   }
   const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
+  const eventBus = createEventBus();
+  const webPlugins = new WebPluginHost(eventBus);
   const services = await createAgentSessionServices({
     cwd,
     agentDir,
     settingsManager,
     resourceLoaderOptions: {
+      eventBus,
       extensionFactories: [llamaCppExtension],
       noSkills: true,
       noPromptTemplates: true,
@@ -96,6 +108,10 @@ export async function getModelRuntimeForCwd(
     },
     ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
   });
+  const commandNames = services.resourceLoader
+    .getExtensions()
+    .extensions.flatMap((extension) => Array.from(extension.commands.keys()));
+  rememberPanelEntries(cwd, resolvePanelEntries(webPlugins.getPanelEntries(), commandNames));
   await rememberProviderModels(services.modelRuntime);
   return services.modelRuntime;
 }

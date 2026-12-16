@@ -15,6 +15,7 @@ import { extensionUiTheme } from "./extension-ui-theme";
 import { createGitBranchSource, ExtensionFrameSlot, gitBranchSourceReady, prepareGitBranchSource, type ExtensionFrameFactory, type GitBranchSource } from "./extension-frame";
 import { createHeadlessCustomUiTui, DEFAULT_CUSTOM_UI_COLUMNS, type HeadlessCustomUiTui } from "./custom-ui-terminal";
 import {
+  rememberPanelEntries,
   rememberWebCards,
   resolvePanelEntries,
   resolveWebCardModule,
@@ -557,6 +558,7 @@ export class ExtensionUiHost {
     if (!this.options.rememberWebCards || !this.options.isAlive()) return;
     try {
       rememberWebCards(this.options.cwd(), this.getWebCards());
+      rememberPanelEntries(this.options.cwd(), this.getPanelEntries());
     } catch (error) {
       console.warn(`[pi-web] session ${this.options.sessionId()}: could not list web cards:`, error instanceof Error ? error.message : error);
     }
@@ -565,7 +567,7 @@ export class ExtensionUiHost {
   /**
    * What the page learns of a request's card: the tool call it belongs to, or a command
    * card's placement and the JSON its `props()` returns now. Props that fail to read, or
-   * that are not JSON within 64 KiB, leave the card with the last ones it had.
+   * that are not JSON within `WEB_CARD_MAX_MESSAGE_CHARS`, leave the card with the last ones it had.
    */
   private webCardForRequest(id: string, claim: CustomUiClaim): WebCardOnRequest {
     if ("toolCallId" in claim) return { toolCallId: claim.toolCallId };

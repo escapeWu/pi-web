@@ -18,17 +18,20 @@ function readEntries(body: { entries?: unknown }): PanelEntry[] {
 /**
  * What the session's extensions list on the right panel's start page (`GET /api/web-plugins`,
  * ADR 0008). Read each time the page shows (`active`), since a reload or a new extension can
- * change it; nothing is asked while it is hidden or there is no live session to ask.
+ * change it; falls back to recalled or global extension entries on fresh/idle sessions.
  */
 export function usePanelEntries(sessionId: string | undefined, cwd: string | undefined, active: boolean): readonly PanelEntry[] {
   const [loaded, setLoaded] = useState<{ key: string; entries: readonly PanelEntry[] } | null>(null);
-  const key = sessionId && cwd ? `${sessionId}\u0000${cwd}` : null;
+  const key = `${sessionId ?? ""}\u0000${cwd ?? ""}`;
   useEffect(() => {
-    if (!active || !sessionId || !cwd) return;
-    const requestKey = `${sessionId}\u0000${cwd}`;
+    if (!active) return;
+    const requestKey = `${sessionId ?? ""}\u0000${cwd ?? ""}`;
     const controller = new AbortController();
-    const params = new URLSearchParams({ session: sessionId, cwd });
-    fetch(`/api/web-plugins?${params}`, { cache: "no-store", signal: controller.signal })
+    const params = new URLSearchParams();
+    if (sessionId) params.set("session", sessionId);
+    if (cwd) params.set("cwd", cwd);
+    const query = params.toString();
+    fetch(query ? `/api/web-plugins?${query}` : "/api/web-plugins", { cache: "no-store", signal: controller.signal })
       .then((response) => response.ok ? response.json() as Promise<{ entries?: unknown }> : { entries: [] })
       .then((body) => setLoaded({ key: requestKey, entries: readEntries(body) }))
       .catch(() => {});
