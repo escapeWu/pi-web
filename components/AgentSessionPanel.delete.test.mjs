@@ -49,6 +49,7 @@ function render(subagents, runningSessionIds = new Set()) {
       onToggleSubagentTab() {},
       onNewSideChat: async () => null,
       onDeleteSession: async () => null,
+      onPromoteSession: async () => null,
     }),
   ));
 }
@@ -69,4 +70,12 @@ test("a settled subagent's row has Delete; a running one's has none (#1893)", ()
 test("a subagent the running poll lists has no Delete, whatever its listed status", () => {
   const html = render([subagent("resumed", "completed")], new Set(["resumed"]));
   assert.doesNotMatch(html, /aria-label="Delete"/);
+});
+
+test("a settled subagent's row has Promote; a running one or a side chat has none", () => {
+  const side = session("side", { kind: "side", parentSessionId: "main" });
+  const html = render([subagent("done", "completed"), subagent("busy", "running"), side]);
+  const promote = /aria-label="Save as a main session"/;
+  assert.equal((html.match(new RegExp(promote, "g")) ?? []).length, 1);
+  assert.doesNotMatch(render([subagent("resumed", "completed")], new Set(["resumed"])), promote);
 });

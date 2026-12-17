@@ -233,6 +233,8 @@ export const ruLocale: LocalePlugin = {
     "subagent.openTab": "Показать работу субагента в боковой панели",
     "subagent.closeTab": "Закрыть панель субагента",
     "subagent.tabLabel": "Субагент {name}",
+    "subagent.promote": "Сохранить как основную сессию",
+    "subagent.promoteFailed": "Не удалось сохранить как основную сессию: {error}",
     "sessionPanel.loading": "Загрузка…",
     "sessionPanel.missing": "Этот сеанс больше не существует.",
     "sessionPanel.error": "Не удалось загрузить этот сеанс.",

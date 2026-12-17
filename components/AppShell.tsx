@@ -1693,6 +1693,22 @@ export function AppShell() {
     return null;
   }, [handleCloseFileTab, handleSelectSession, handleSessionDeleted]);
 
+  // The Agents switcher's Promote on a settled subagent: the copy is a main
+  // session of its own, opened as the main chat; the child keeps its row and
+  // its tab under the parent.
+  const handlePromoteFamilyMember = useCallback(async (session: SessionInfo): Promise<string | null> => {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(session.id)}/promote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    const data = await res.json().catch(() => null) as { sessionId?: string; session?: SessionInfo; error?: string } | null;
+    if (!res.ok || !data?.sessionId || !data.session) return data?.error ?? `HTTP ${res.status}`;
+    setActiveTopPanel(null);
+    handleSessionForked(data.sessionId, data.session);
+    return null;
+  }, [handleSessionForked]);
+
   // One session, one chat: opening a subagent or side chat in the main chat closes its tab.
   const selectedSessionId = selectedSession?.id;
   useEffect(() => {
@@ -2851,6 +2867,7 @@ export function AppShell() {
                   onToggleSubagentTab={handleToggleSubagentTab}
                   onNewSideChat={() => handleNewSideChat(activeSessionFamily.root.id)}
                   onDeleteSession={(sessionId) => handleDeleteFamilyMember(sessionId, activeSessionFamily.root)}
+                  onPromoteSession={handlePromoteFamilyMember}
                 />
               )}
               {activeTopPanel === "system" && (

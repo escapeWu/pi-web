@@ -233,6 +233,8 @@ export const koLocale: LocalePlugin = {
     "subagent.openTab": "사이드 패널에서 서브 에이전트 작업 보기",
     "subagent.closeTab": "서브 에이전트 사이드 패널 닫기",
     "subagent.tabLabel": "서브 에이전트 {name}",
+    "subagent.promote": "메인 세션으로 저장",
+    "subagent.promoteFailed": "메인 세션으로 저장하지 못했습니다: {error}",
     "sessionPanel.loading": "불러오는 중…",
     "sessionPanel.missing": "이 세션은 더 이상 존재하지 않습니다.",
     "sessionPanel.error": "세션을 불러오지 못했습니다.",

@@ -3,7 +3,7 @@
 import type { Translate } from "@/lib/i18n/types";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { canDeleteFamilyMember, countRunningSubagents, sideChatTitle } from "@/lib/session-family";
+import { canDeleteFamilyMember, canPromoteSubagent, countRunningSubagents, sideChatTitle } from "@/lib/session-family";
 import { MAX_SESSION_STATS_IDS, type SessionUsageSummary } from "@/lib/session-stats";
 import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
@@ -25,6 +25,8 @@ interface Props {
   onNewSideChat: () => Promise<string | null>;
   /** Deletes one side chat or settled subagent and its tab; answers the failure to show, or null. */
   onDeleteSession: (sessionId: string) => Promise<string | null>;
+  /** Saves a settled subagent as a main session; answers the failure to show, or null. */
+  onPromoteSession: (session: SessionInfo) => Promise<string | null>;
 }
 
 const STATS_POLL_MS = 3000;
@@ -226,6 +228,8 @@ function AgentRow({
   onSelect,
   tabShown,
   onToggleTab,
+  onPromote,
+  promotePending,
   onNewSideChat,
   newSideChatPending,
   onDelete,
@@ -242,6 +246,8 @@ function AgentRow({
   onSelect: () => void;
   tabShown?: boolean;
   onToggleTab?: () => void;
+  onPromote?: () => void;
+  promotePending?: boolean;
   onNewSideChat?: () => void;
   newSideChatPending?: boolean;
   onDelete?: () => void;
@@ -369,6 +375,13 @@ function AgentRow({
           </svg>
         </RowSideButton>
       )}
+      {onPromote && (
+        <RowSideButton title={t("subagent.promote")} disabled={promotePending} onClick={onPromote}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 16V4M7 9l5-5 5 5M5 20h14" />
+          </svg>
+        </RowSideButton>
+      )}
       {onToggleTab && (
         // Greyed, not gone: the row open in the main chat has no tab (one session, one chat),
         // and the rows keep their layout.
@@ -431,13 +444,15 @@ function RowSideButton({ title, pressed, danger, disabled, onClick, children }: 
   );
 }
 
-export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, runningSessionIds, onSelectSession, openSubagentTabIds, onToggleSubagentTab, onNewSideChat, onDeleteSession }: Props) {
+export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, runningSessionIds, onSelectSession, openSubagentTabIds, onToggleSubagentTab, onNewSideChat, onDeleteSession, onPromoteSession }: Props) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [newSideChatPending, setNewSideChatPending] = useState(false);
   const [newSideChatError, setNewSideChatError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+  const [promoteError, setPromoteError] = useState<string | null>(null);
   // A question whose row is gone or has started again (a resume) closes for good, so it does not
   // come back unasked when that run settles.
   if (confirmDeleteId) {
@@ -466,6 +481,20 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
       error = errorMessage(caught);
     }
     if (error) setDeleteError(t("sidebar.deleteFailed", { error }));
+  };
+  // A copy on disk: a failure shows above the rows, a success opens the new session.
+  const handlePromote = async (session: SessionInfo) => {
+    setPromotingId(session.id);
+    setPromoteError(null);
+    let error: string | null;
+    try {
+      error = await onPromoteSession(session);
+    } catch (caught) {
+      error = errorMessage(caught);
+    } finally {
+      setPromotingId(null);
+    }
+    if (error) setPromoteError(t("subagent.promoteFailed", { error }));
   };
   const sortedSubagents = useMemo(() => [...subagents].sort((a, b) => {
     const aRunning = runningSessionIds.has(a.id);
@@ -574,9 +603,9 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
             onNewSideChat={handleNewSideChat}
             newSideChatPending={newSideChatPending}
           />
-          {(newSideChatError || deleteError) && (
+          {(newSideChatError || deleteError || promoteError) && (
             <div role="alert" style={{ padding: "6px 12px", borderBottom: "1px solid var(--border)", color: "var(--danger)", fontSize: 12, overflowWrap: "anywhere" }}>
-              {newSideChatError ?? deleteError}
+              {newSideChatError ?? deleteError ?? promoteError}
             </div>
           )}
           {visibleSubagents.map((session) => (
@@ -597,6 +626,8 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
                 }
                 onToggleSubagentTab(session.id, session.name || relation?.description || relation?.profile || sessionTitle(session));
               }}
+              onPromote={canPromoteSubagent(session, runningSessionIds) ? () => { void handlePromote(session); } : undefined}
+              promotePending={promotingId === session.id}
               // A subagent whose run starts again (a resume) loses Delete; its open question closes above.
               onDelete={canDeleteFamilyMember(session, runningSessionIds) ? () => setConfirmDeleteId(session.id) : undefined}
               confirming={confirmDeleteId === session.id}

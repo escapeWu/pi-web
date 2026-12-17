@@ -233,6 +233,8 @@ export const enMessages = {
   "subagent.openTab": "View sub-agent work in side panel",
   "subagent.closeTab": "Close sub-agent side panel",
   "subagent.tabLabel": "Sub-agent {name}",
+  "subagent.promote": "Save as a main session",
+  "subagent.promoteFailed": "Couldn’t save as a main session: {error}",
   "sessionPanel.loading": "Loading…",
   "sessionPanel.missing": "This session no longer exists.",
   "sessionPanel.error": "Could not load this session.",

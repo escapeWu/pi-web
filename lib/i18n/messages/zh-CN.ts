@@ -233,6 +233,8 @@ export const zhCNLocale: LocalePlugin = {
     "subagent.openTab": "在侧栏面板中查看子代理工作",
     "subagent.closeTab": "关闭子代理侧栏面板",
     "subagent.tabLabel": "子代理 {name}",
+    "subagent.promote": "另存为主会话",
+    "subagent.promoteFailed": "另存为主会话失败：{error}",
     "sessionPanel.loading": "正在加载…",
     "sessionPanel.missing": "该会话已不存在。",
     "sessionPanel.error": "无法加载该会话。",

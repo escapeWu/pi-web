@@ -233,6 +233,8 @@ export const zhTWLocale: LocalePlugin = {
     "subagent.openTab": "在側欄面板中檢視子代理工作",
     "subagent.closeTab": "關閉子代理側欄面板",
     "subagent.tabLabel": "子代理 {name}",
+    "subagent.promote": "另存為主會話",
+    "subagent.promoteFailed": "另存為主會話失敗：{error}",
     "sessionPanel.loading": "正在載入…",
     "sessionPanel.missing": "此工作階段已不存在。",
     "sessionPanel.error": "無法載入此工作階段。",

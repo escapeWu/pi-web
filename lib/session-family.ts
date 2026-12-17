@@ -160,6 +160,16 @@ export function canDeleteFamilyMember(session: Pick<SessionInfo, "id" | "relatio
   return relation.status !== "starting" && relation.status !== "queued" && relation.status !== "running";
 }
 
+/**
+ * Whether the Agents switcher offers Promote (save as a main session) on a
+ * family member: only a settled subagent, as Delete is offered only once its
+ * run settled: a run still starting, queued or running would be copied half
+ * done, and the queued one has nothing to copy yet.
+ */
+export function canPromoteSubagent(session: Pick<SessionInfo, "id" | "relation">, runningSessionIds: ReadonlySet<string>): boolean {
+  return session.relation?.kind === "subagent" && canDeleteFamilyMember(session, runningSessionIds);
+}
+
 /** The top bar's Agents badge: how many run while any does, else how many there are. */
 export function getAgentsBadge(
   subagents: readonly SessionInfo[],

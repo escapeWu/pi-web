@@ -4,7 +4,7 @@ import { dirname } from "path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { forkSessionName, sessionDisplayTitle } from "./session-fork-name";
 import { scanSessionFileInfo } from "./session-list-scanner";
-import { readSubagentRun } from "./subagents";
+import { readSubagentRun, SUBAGENT_META_TYPE, SUBAGENT_RESULT_TYPE, SUBAGENT_STATUS_TYPE } from "./subagents";
 import { SIDE_SESSION_NAME } from "./session-family";
 import { writeUnflushedSession } from "./session-file-write";
 import { createSessionToolSelectionEntry, readSessionToolSelection } from "./session-tool-selection";
@@ -17,7 +17,7 @@ import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation, sid
  * named: the source's title plus a short random suffix (session-fork-name.ts).
  */
 
-export type SessionForkRefusal = "not_found" | "unsaved" | "empty" | "subagent" | "side" | "cwd-invalid" | "cwd-exists";
+export type SessionForkRefusal = "not_found" | "unsaved" | "empty" | "subagent" | "not_subagent" | "side" | "cwd-invalid" | "cwd-exists";
 
 export class SessionForkError extends Error {
   constructor(readonly code: SessionForkRefusal, message: string) {
@@ -73,6 +73,44 @@ export function forkSessionBranch(
     randomBytes(2).toString("hex"),
     typeof manager.getHeader()?.parentSession === "string",
   )));
+}
+
+/**
+ * The Agents switcher's Promote: a subagent's branch copied beside its source
+ * as a session of its own, read as an ordinary agent. A copy, not a metadata
+ * rewrite in place: the child's file, the parent's run records (`get_subagent_result`,
+ * `resume`) and any live wrapper stay as they are. The copy drops the subagent's
+ * metadata and run entries (identity, status, result) and the header's
+ * `parentSession`, so it is a top-level session rather than a fork of a hidden
+ * child; its name and history stay.
+ */
+export function promoteSubagentSession(
+  sourcePath: string,
+  liveLeafId?: string | null,
+): { sessionId: string; path: string } {
+  const copy = copySessionBranch(sourcePath, liveLeafId, () => undefined, "subagent");
+  const [headerLine, ...entryLines] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
+  const header = JSON.parse(headerLine) as Record<string, unknown>;
+  delete header.parentSession;
+  const runCustomTypes = new Set<string>([SUBAGENT_META_TYPE, SUBAGENT_STATUS_TYPE, SUBAGENT_RESULT_TYPE]);
+  const keptIds = new Set<string>();
+  let parentId: string | null = null;
+  const kept: string[] = [];
+  for (const line of entryLines) {
+    const entry = JSON.parse(line) as Record<string, unknown>;
+    if (entry.type === "custom" && runCustomTypes.has(entry.customType as string)) continue;
+    // A label or edit of a dropped entry has nothing left to name.
+    if ((entry.type === "label" || entry.type === "context_edit")
+      && typeof entry.targetId === "string" && !keptIds.has(entry.targetId)) continue;
+    entry.parentId = parentId;
+    kept.push(JSON.stringify(entry));
+    if (typeof entry.id === "string") {
+      keptIds.add(entry.id);
+      parentId = entry.id;
+    }
+  }
+  writeFileSync(copy.path, [JSON.stringify(header), ...kept].join("\n") + "\n", { encoding: "utf8" });
+  return { sessionId: copy.sessionId, path: copy.path };
 }
 
 /**
@@ -150,6 +188,7 @@ function copySessionBranch(
   sourcePath: string,
   liveLeafId: string | null | undefined,
   nameFor: (source: SessionManager) => string | undefined,
+  accept: "plain" | "subagent" = "plain",
 ): { sessionId: string; path: string; name: string | undefined; sourceSessionId: string; toolSelection: string[] | undefined; branchSystemMessages: ReturnType<typeof collectBranchSystemMessages> } {
   const live = liveLeafId !== undefined;
   // SessionManager.open() of a missing path silently starts an empty session.
@@ -169,9 +208,12 @@ function copySessionBranch(
   }
 
   const branch = manager.getBranch(leafId);
-  // A copy carrying a subagent's metadata would be read as that subagent and
-  // folded, out of sight, into its parent's family.
-  if (readSubagentRun(branch, "", sourcePath)) {
+  const subagent = readSubagentRun(branch, "", sourcePath);
+  if (accept === "subagent") {
+    if (!subagent) throw new SessionForkError("not_subagent", "Only a subagent session can be promoted");
+  } else if (subagent) {
+    // A copy carrying a subagent's metadata would be read as that subagent and
+    // folded, out of sight, into its parent's family.
     throw new SessionForkError("subagent", "A subagent session cannot be forked");
   }
   // The same read for a side chat: forking it would leak its parent's context
