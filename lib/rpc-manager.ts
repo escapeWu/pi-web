@@ -82,7 +82,16 @@ import { readSessionLifecycles, recordSessionStart } from "./rpc-session-lifecyc
 import { refusal } from "./errors";
 
 // The wrapper is in lib/agent-session-wrapper.ts; its public names stay importable from here.
-export { AgentSessionWrapper, MCP_WAIT_STOPPED_MESSAGE, SESSION_IDLE_TIMEOUT_MS, resolveActiveToolNames, resolveSessionIdleTimeoutMs, resolveSessionShutdownDeadlineMs } from "./agent-session-wrapper";
+export {
+  AgentSessionWrapper,
+  MCP_WAIT_STOPPED_MESSAGE,
+  SESSION_BROWSE_IDLE_TIMEOUT_MS,
+  SESSION_IDLE_TIMEOUT_MS,
+  resolveActiveToolNames,
+  resolveSessionBrowseIdleTimeoutMs,
+  resolveSessionIdleTimeoutMs,
+  resolveSessionShutdownDeadlineMs,
+} from "./agent-session-wrapper";
 export type { AgentEvent, RpcSessionStartOptions } from "./agent-session-wrapper";
 
 // ============================================================================

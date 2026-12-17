@@ -197,6 +197,25 @@ export function resolveSessionIdleTimeoutMs(
 /** Resolved once: the debug panel reads it rather than resolving the variable again, which warns. */
 export const SESSION_IDLE_TIMEOUT_MS = resolveSessionIdleTimeoutMs();
 
+/**
+ * Optional shorter idle timeout for wrappers opened only to view history
+ * (before any `agent_start` runs). Unset, blank, or `0` disables the shorter
+ * tier so every wrapper uses `SESSION_IDLE_TIMEOUT_MS`.
+ */
+export function resolveSessionBrowseIdleTimeoutMs(
+  rawValue: string | undefined = process.env.PI_WEB_BROWSE_IDLE_TIMEOUT_MS,
+): number | null {
+  if (rawValue !== undefined && rawValue.trim() !== "") {
+    const parsed = Number(rawValue);
+    if (parsed === 0) return null;
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 2_147_483_647) return parsed;
+    console.warn(`[pi-web] invalid PI_WEB_BROWSE_IDLE_TIMEOUT_MS "${rawValue}", ignoring`);
+  }
+  return null;
+}
+
+export const SESSION_BROWSE_IDLE_TIMEOUT_MS = resolveSessionBrowseIdleTimeoutMs();
+
 const DEFAULT_SESSION_SHUTDOWN_DEADLINE_MS = 5_000;
 
 /**
@@ -413,6 +432,8 @@ export class AgentSessionWrapper {
   private userBashPending = false;
   // The armed idle timer is the forced cleanup Stop scheduled.
   private forcedIdleTimerArmed = false;
+  // Set once an agent turn actually runs (`agent_start`), promoting from the shorter browse timeout.
+  private hasPrompted = false;
   private _alive = true;
   private resolveDisposed: () => void = () => {};
   private readonly disposed = new Promise<void>((resolve) => { this.resolveDisposed = resolve; });
@@ -690,7 +711,7 @@ export class AgentSessionWrapper {
         replacement: this.sessionReplacement,
       },
       idle: {
-        timeoutMs: SESSION_IDLE_TIMEOUT_MS,
+        timeoutMs: this.effectiveIdleTimeoutMs(),
         nextCheckAt: this.idleDeadlineAt,
         lastResetAt: this.idleLastResetAt,
         forcedByStop: this.forceShutdownOnIdle && this.idleDeadlineAt !== null,
@@ -720,8 +741,10 @@ export class AgentSessionWrapper {
       this.lastEventAt = Date.now();
       this.ui.scheduleExtensionFrameRender();
       if (event.type === "agent_start") {
+        this.hasPrompted = true;
         this.agentRunNeedsCompletion = true;
         this.lastRunAborted = false;
+        this.resetIdleTimer();
       }
       if (event.type === "agent_settled") this.lastRunAborted = event.aborted === true;
       if (event.type === "agent_end") {
@@ -1328,6 +1351,17 @@ export class AgentSessionWrapper {
     this.forceShutdownCoversShell = false;
   }
 
+  private effectiveIdleTimeoutMs(): number {
+    if (this.forceShutdownOnIdle) {
+      return SESSION_IDLE_TIMEOUT_MS || DEFAULT_SESSION_IDLE_TIMEOUT_MS;
+    }
+    if (SESSION_IDLE_TIMEOUT_MS === 0) return 0;
+    if (!this.hasPrompted && SESSION_BROWSE_IDLE_TIMEOUT_MS !== null) {
+      return Math.min(SESSION_IDLE_TIMEOUT_MS, SESSION_BROWSE_IDLE_TIMEOUT_MS);
+    }
+    return SESSION_IDLE_TIMEOUT_MS;
+  }
+
   private resetIdleTimer(): void {
     if (!this._alive) {
       if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -1343,8 +1377,7 @@ export class AgentSessionWrapper {
     // A resolved timeout of 0 disables idle shutdown, but a run that Stop could
     // not unwind is still reaped after the default delay; otherwise it stays
     // running until the server restarts (#656).
-    const timeoutMs = SESSION_IDLE_TIMEOUT_MS
-      || (this.forceShutdownOnIdle ? DEFAULT_SESSION_IDLE_TIMEOUT_MS : 0);
+    const timeoutMs = this.effectiveIdleTimeoutMs();
     this.forcedIdleTimerArmed = timeoutMs !== 0 && this.forceShutdownOnIdle;
     this.idleLastResetAt = Date.now();
     if (timeoutMs === 0) {
