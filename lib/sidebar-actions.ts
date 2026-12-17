@@ -24,6 +24,7 @@ import { errorMessage } from "./errors";
 export type SessionMenuActionId =
   | "open-new-tab"
   | "insert-into-chat"
+  | "copy-session-id"
   | "pin"
   | "unpin"
   | "rename"
@@ -57,6 +58,7 @@ export function sessionMenuEntries(
       { kind: "action", id: "rename", shortcut: "R" },
       { kind: "action", id: "fork", shortcut: "F" },
       { kind: "action", id: "insert-into-chat", shortcut: "I" },
+      { kind: "action", id: "copy-session-id", shortcut: "C" },
       openNewTab,
       { kind: "separator" },
       { kind: "action", id: "delete", shortcut: "D" },
@@ -72,6 +74,7 @@ export function sessionMenuEntries(
       ? { kind: "action", id: "archive", shortcut: "A", disabledReason: "running" }
       : { kind: "action", id: "archive", shortcut: "A" },
     { kind: "action", id: "insert-into-chat", shortcut: "I" },
+    { kind: "action", id: "copy-session-id", shortcut: "C" },
     openNewTab,
     { kind: "separator" },
     { kind: "action", id: "delete", shortcut: "D" },

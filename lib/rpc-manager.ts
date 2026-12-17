@@ -562,6 +562,20 @@ export function getAwaitingInputRpcSessionIds(): string[] {
   return [...ids];
 }
 
+/**
+ * Live wrappers still held in memory (not closing or disposed): used by the
+ * sidebar to mark sessions whose runtime is still warm.
+ */
+export function getAliveRpcSessionIds(): string[] {
+  const ids = new Set<string>();
+  for (const [sessionId, session] of getRegistry()) {
+    if (typeof session.isAlive === "function" && session.isAlive()) {
+      ids.add(session.sessionId || sessionId);
+    }
+  }
+  return [...ids];
+}
+
 /** One registered wrapper as the debug panel reads it (lib/debug-snapshot.ts). */
 export interface RpcSessionDebugEntry {
   snapshot: DebugWrapperSnapshot;

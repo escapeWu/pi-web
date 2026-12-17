@@ -6,6 +6,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useState, useCallback,
 import type { SessionInfo } from "@/lib/types";
 import { listSessionFamilies, type SessionFamily, isHiddenRelation } from "@/lib/session-family";
 import { clearDraft } from "@/lib/draft-store";
+import { copyText } from "@/lib/clipboard";
 import { dispatchSessionRowContextMenu } from "@/lib/session-row-context-menu";
 import { newSessionDeepLink, sessionDeepLink } from "@/lib/session-links";
 import { SELECT_WAIT_MS, cancelHoverPrefetch, prefetchSessionView, prefetchSessionViewOnHover, selectWhenSessionViewReady } from "@/lib/session-view-prefetch";
@@ -138,6 +139,7 @@ import {
   CheckIcon,
   ChevronIcon,
   ClockIcon,
+  CopyIcon,
   DotIcon,
   DotOutlineIcon,
   EyeIcon,
@@ -166,6 +168,7 @@ interface FileManagerAvailability {
   supported: boolean;
   reason: string | null;
   platform: string;
+  canOpenFile?: boolean;
 }
 
 // Server error codes with a translation; any other code is shown verbatim.
@@ -384,6 +387,7 @@ const SIDEBAR_HEADER_HEIGHT = 36;
 const MENU_ICONS: Record<SidebarMenuIcon, ReactNode> = {
   "open-new-tab": <OpenInNewTabIcon />,
   message: <MessageIcon />,
+  copy: <CopyIcon />,
   pin: <PinIcon />,
   "pin-off": <PinOffIcon />,
   pencil: <PencilIcon />,
@@ -829,7 +833,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // The session list and who runs (hooks/useSessionCatalog.ts).
   const {
     allSessions, setAllSessions, loading, sessionDetailsLoaded, error,
-    runningSessionIds, awaitingInputSessionIds, subagentsActiveSessionIds,
+    runningSessionIds, awaitingInputSessionIds, aliveSessionIds, subagentsActiveSessionIds,
     loadSessions, runningObservedAtRef, serverClockRef, currentSuppressedCompletionSessionIdsRef,
   } = useSessionCatalog({
     refreshKey,
@@ -1008,7 +1012,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
    * selected in its own (`reveal`: a file row's menu) in the OS file manager.
    * Resolves the message to show where it was asked, or null.
    */
-  const openInFileManager = useCallback(async (request: { cwd: string } | { reveal: string }): Promise<string | null> => {
+  const openInFileManager = useCallback(async (request: { cwd: string } | { reveal: string } | { path: string; action: "open-file" }): Promise<string | null> => {
     try {
       const res = await fetch("/api/open-in-explorer", {
         method: "POST",
@@ -1043,7 +1047,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           : "sidebar.showInFileManager",
     ),
     reveal: (path: string) => openInFileManager({ reveal: path }),
-  }, [fileManagerPlatformName, openInFileManager, t]);
+    // "Open on This Computer": a local browser only (the server checks the client address).
+    ...(fileManager?.canOpenFile ? { openFile: (path: string) => openInFileManager({ path, action: "open-file" }) } : {}),
+  }, [fileManager?.canOpenFile, fileManagerPlatformName, openInFileManager, t]);
 
   // Persist unread markers so they survive a browser refresh before the user
   // has actually opened the completed session.
@@ -1476,6 +1482,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     uiState,
     runningIds: runningSessionIds,
     awaitingIds: awaitingInputSessionIds,
+    aliveIds: aliveSessionIds,
     unreadIds: unreadSessionIds,
     selectedSessionId,
     currentProject,
@@ -1486,7 +1493,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     recent: recentList,
     workspaces: workspaceList,
     ungroupedLabel: t("sidebar.ungroupedSessions"),
-  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList, workspaceList, t]);
+  }), [allSessions, uiState, runningSessionIds, awaitingInputSessionIds, aliveSessionIds, unreadSessionIds, selectedSessionId, currentProject, shownGroupExpansion, moreShown, pinnedCollapsed, listMode, recentList, workspaceList, t]);
   // Built while the archive view is rendered, its way out included: it
   // leaves as it was, not empty.
   const archiveMounted = archiveMotion.archiveMounted;
@@ -2136,11 +2143,21 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     window.open(sessionDeepLink(family.root.id), "_blank", "noopener,noreferrer");
   }, []);
 
+  const copyFamilySessionId = useCallback(async (family: SessionFamily) => {
+    try {
+      await copyText(family.root.id);
+      showToast(t("sidebar.sessionIdCopied"));
+    } catch {
+      showToast(t("sidebar.copySessionIdFailed"));
+    }
+  }, [showToast, t]);
+
   const runSessionAction = (id: SessionMenuActionId, row: SessionRow, shiftKey: boolean) => {
     const { family } = row;
     switch (id) {
       case "open-new-tab": openFamilyInNewTab(family); break;
       case "insert-into-chat": onInsertSessionReference?.(family.root); break;
+      case "copy-session-id": void copyFamilySessionId(family); break;
       case "pin": setFamilyPinned(family, true); break;
       case "unpin": setFamilyPinned(family, false); break;
       case "rename": startRename(family); break;

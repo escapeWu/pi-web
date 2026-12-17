@@ -89,8 +89,14 @@ interface Props {
    * "Show in Finder" (Explorer, file manager) in a row's menu: the entry
    * selected in its folder. Absent where the server cannot raise a window for
    * this browser. `reveal` resolves the message of a failure, or null.
+   * `openFile`, when present, opens a local file with its default application
+   * (offered to a browser on the server's own machine only).
    */
-  fileManager?: { label: string; reveal: (path: string) => Promise<string | null> };
+  fileManager?: {
+    label: string;
+    reveal: (path: string) => Promise<string | null>;
+    openFile?: (path: string) => Promise<string | null>;
+  };
   /** An entry moved or was renamed here, so open tabs of it can follow. */
   onEntryMoved?: (from: string, to: string) => void;
   onEntryDeleted?: (path: string) => void;
@@ -1456,6 +1462,20 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           link.href = `/api/files/${encodeFilePathForApi(node.fullPath)}?type=download`;
           link.download = node.name;
           link.click();
+        },
+      });
+    }
+    if (!node.isDir && fileManager?.openFile) {
+      const openFile = fileManager.openFile;
+      items.push({
+        type: "item",
+        id: "open-locally",
+        label: t("files.openLocally"),
+        icon: <FolderOpenIcon />,
+        onSelect: () => {
+          void openFile(node.fullPath).then((failure) => {
+            if (failure) notify({ message: failure });
+          });
         },
       });
     }

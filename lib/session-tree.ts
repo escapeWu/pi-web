@@ -100,7 +100,7 @@ export interface SidebarWorkspace {
 
 /** The group key of the ungrouped bucket: families of no workspace collect under it. */
 export const UNGROUPED_KEY = "\u0000ungrouped";
-export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; unread: boolean; selected: boolean; transient: boolean }
+export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; alive?: boolean; unread: boolean; selected: boolean; transient: boolean }
 /** Where a session row is: the pinned section, its project's group, the recent list, the archive view. */
 export type SessionRowContext = "pinned" | "group" | "recent" | "archive";
 
@@ -126,6 +126,8 @@ export interface SessionTreeInput {
   runningIds: ReadonlySet<string>;
   /** Members parked on an extension's blocking dialog, a subset of runningIds (/api/agent/running). */
   awaitingIds?: ReadonlySet<string>;
+  /** Root session ids whose runtime wrapper is currently alive in memory. */
+  aliveIds?: ReadonlySet<string>;
   unreadIds: ReadonlySet<string>;
   selectedSessionId: string | null;
   /** projectFor(selectedCwd); shown as a group even without sessions. */
@@ -184,7 +186,7 @@ export interface SessionTreeModel {
   projectKeysToRecord: string[];
 }
 
-type FamilyFlagsInput = Pick<SessionTreeInput, "uiState" | "runningIds" | "awaitingIds" | "unreadIds" | "selectedSessionId">;
+type FamilyFlagsInput = Pick<SessionTreeInput, "uiState" | "runningIds" | "awaitingIds" | "aliveIds" | "unreadIds" | "selectedSessionId">;
 
 function familyEntry(state: SessionUiState, rootId: string): SessionUiFamilyState | undefined {
   // Session ids such as "constructor" must not resolve to Object.prototype members.
@@ -317,6 +319,7 @@ function familyStatus(family: SessionFamily, input: FamilyFlagsInput): SidebarFa
   return {
     running: anyMemberIn(family, input.runningIds),
     awaiting: input.awaitingIds ? anyMemberIn(family, input.awaitingIds) : false,
+    alive: input.aliveIds ? input.aliveIds.has(family.root.id) : false,
     unread: anyMemberIn(family, input.unreadIds),
     selected: isMember(family, input.selectedSessionId),
     transient: family.root.transient === true,
@@ -1271,4 +1274,20 @@ export function revealStep(
   if (found) return { misses: current, action: "reveal" };
   const next = { id: request.id, misses: current.misses + 1 };
   return { misses: next, action: next.misses >= REVEAL_MAX_MISSES ? "drop" : "wait" };
+}
+
+export const SESSION_TIME_AGE_STEP_MINUTES = 10;
+export const SESSION_TIME_AGE_STEPS = 6;
+
+/**
+ * Freshness bucket for a session's relative timestamp in the sidebar: 0..5 in
+ * 10-minute steps up to 60 minutes (green -> red gradient), or null once expired.
+ */
+export function sessionTimeAgeBucket(modified: string, now: number): number | null {
+  const updatedAt = Date.parse(modified);
+  if (!Number.isFinite(updatedAt)) return null;
+  const minutes = (now - updatedAt) / 60_000;
+  if (minutes < 0) return 0;
+  if (minutes >= SESSION_TIME_AGE_STEP_MINUTES * SESSION_TIME_AGE_STEPS) return null;
+  return Math.floor(minutes / SESSION_TIME_AGE_STEP_MINUTES);
 }

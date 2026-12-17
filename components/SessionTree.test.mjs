@@ -11,7 +11,7 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { SessionTree, sessionRowTitle } = await jiti.import("./SessionTree.tsx");
-const { buildSessionTree, ROW_SIZES, SIDEBAR_ROW_HEIGHTS } = await jiti.import("@/lib/session-tree.ts");
+const { buildSessionTree, ROW_SIZES, SIDEBAR_ROW_HEIGHTS, sessionTimeAgeBucket } = await jiti.import("@/lib/session-tree.ts");
 const { TOUCH_ROWS_QUERY } = await jiti.import("@/hooks/useIsMobile.ts");
 const source = await readFile(new URL("./SessionTree.tsx", import.meta.url), "utf8");
 const css = await readFile(new URL("../app/sidebar.css", import.meta.url), "utf8");
@@ -198,7 +198,7 @@ test("an idle session row shows its short time, branch and both actions", () => 
   // Nothing before the title: it gets the room; the time sits at the right.
   // A saved session's title is a real link to it (middle-click, Ctrl/Cmd-click).
   // The branch keeps the upstream icon and type; the tooltip keeps the ⑂ glyph.
-  assert.match(html, /<a class="session-tree-main" href="\?session=idle" title="[^"]*"><span class="session-tree-title" dir="auto">first idle<\/span><span class="session-tree-branch"><svg width="10" height="10"[^>]*class="session-tree-branch-icon" aria-hidden="true">[\s\S]*?<\/svg>feat\/rows<\/span><span class="session-tree-meta">5m<\/span><\/a>/);
+  assert.match(html, /<a class="session-tree-main" href="\?session=idle" title="[^"]*"><span class="session-tree-title" dir="auto">first idle<\/span><span class="session-tree-branch"><svg width="10" height="10"[^>]*class="session-tree-branch-icon" aria-hidden="true">[\s\S]*?<\/svg>feat\/rows<\/span><span class="session-tree-meta"><span class="session-tree-time" data-time-age="0">5m<\/span><\/span><\/a>/);
   assert.match(html, /title="first idle\n3 msgs · 5 minutes ago · ⑂ feat\/rows"/);
   assert.match(html, /class="session-tree-action session-tree-quick-action" aria-label="Archive" title="Archive"/);
   assert.match(html, /class="session-tree-action session-tree-more-action" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded="false"/);
@@ -320,7 +320,7 @@ test("pinned rows name their project and archived rows offer restore with the fa
   }), "session:archive:old");
   assert.match(archived, /class="session-tree-row session-tree-session is-archived"/);
   assert.doesNotMatch(archived, /session-tree-slot/);
-  assert.match(archived, /<span class="session-tree-meta">2h<\/span>/);
+  assert.match(archived, /<span class="session-tree-meta"><span class="session-tree-time">2h<\/span><\/span>/);
   assert.match(archived, /aria-label="Restore" title="Restore"/);
   assert.doesNotMatch(archived, /aria-label="Archive"/);
 });
@@ -558,7 +558,7 @@ test("row CSS stays flat, themed and quiet", () => {
   // the errors' --danger and the delete button's white). No mixes of their own.
   const textColors = new Set([...css.matchAll(/(?:^|[\s;{])color: ([^;]+);/g)].map((match) => match[1]));
   for (const color of textColors) {
-    assert.ok(["var(--text)", "var(--text-muted)", "var(--text-dim)", "var(--accent)", "inherit", "var(--danger)", "#fff"].includes(color), `unexpected text color ${color}`);
+    assert.ok(["var(--text)", "var(--text-muted)", "var(--text-dim)", "var(--accent)", "inherit", "var(--danger)", "var(--session-time-age-color)", "#fff"].includes(color), `unexpected text color ${color}`);
   }
   assert.doesNotMatch(css, /color: color-mix\(in srgb, var\(--text\)/);
 });
@@ -726,4 +726,47 @@ test("ungrouped bucket renders no header or archive actions and shows folder nam
   const sessionItem = rowMarkup(html, "session:group:u1");
   assert.match(sessionItem, /<span class="session-tree-meta"><span class="session-tree-project">beta<\/span><\/span>/);
   assert.match(sessionItem, /title="first u1\nUngrouped · beta · 3 msgs · /);
+});
+
+test("alive sessions render a green dot beside meta except in archive or higher-priority states", () => {
+  const idleAlive = rowMarkup(render({ rows: [sessionRow(session("a"), { status: { alive: true } })] }), "session:group:a");
+  assert.match(idleAlive, /<span class="session-tree-meta"><span class="session-tree-time" data-time-age="0">5m<\/span><span class="session-tree-alive" role="img" aria-label="Session active in memory" title="Session active in memory"><\/span><\/span>/);
+
+  const pinnedAlive = rowMarkup(render({ rows: [sessionRow(session("p"), { context: "pinned", status: { alive: true } })] }), "session:pinned:p");
+  assert.match(pinnedAlive, /<span class="session-tree-meta"><span class="session-tree-project">app<\/span><span class="session-tree-alive" role="img" aria-label="Session active in memory" title="Session active in memory"><\/span><\/span>/);
+
+  for (const [label, extra] of [
+    ["running", { status: { alive: true, running: true } }],
+    ["awaiting", { status: { alive: true, running: true, awaiting: true } }],
+    ["unread", { status: { alive: true, unread: true } }],
+    ["archive", { context: "archive", status: { alive: true } }],
+  ]) {
+    const html = rowMarkup(render({ rows: [sessionRow(session(label), extra)] }), `session:${extra.context ?? "group"}:${label}`);
+    assert.doesNotMatch(html, /session-tree-alive/, label);
+  }
+});
+
+test("sessionTimeAgeBucket maps 0..59m into 6 buckets and omits expired or invalid timestamps", () => {
+  const base = Date.parse("2026-12-17T10:00:00.000Z");
+  const iso = (deltaMinutes) => new Date(base - deltaMinutes * MINUTE).toISOString();
+  assert.equal(sessionTimeAgeBucket(iso(-2), base), 0);
+  assert.equal(sessionTimeAgeBucket(iso(0), base), 0);
+  assert.equal(sessionTimeAgeBucket(iso(9.9), base), 0);
+  assert.equal(sessionTimeAgeBucket(iso(10), base), 1);
+  assert.equal(sessionTimeAgeBucket(iso(25), base), 2);
+  assert.equal(sessionTimeAgeBucket(iso(35), base), 3);
+  assert.equal(sessionTimeAgeBucket(iso(45), base), 4);
+  assert.equal(sessionTimeAgeBucket(iso(59.9), base), 5);
+  assert.equal(sessionTimeAgeBucket(iso(60), base), null);
+  assert.equal(sessionTimeAgeBucket("not-a-date", base), null);
+
+  for (const [minutes, bucket] of [[2, "0"], [15, "1"], [25, "2"], [35, "3"], [45, "4"], [55, "5"]]) {
+    const row = sessionRow(session(`age${minutes}`, { modified: new Date(NOW - minutes * MINUTE).toISOString() }));
+    const html = rowMarkup(render({ rows: [row] }), row.key);
+    assert.match(html, new RegExp(`<span class="session-tree-time" data-time-age="${bucket}">`));
+  }
+  const oldRow = sessionRow(session("old65", { modified: new Date(NOW - 65 * MINUTE).toISOString() }));
+  const oldHtml = rowMarkup(render({ rows: [oldRow] }), oldRow.key);
+  assert.match(oldHtml, /<span class="session-tree-time">1h<\/span>/);
+  assert.doesNotMatch(oldHtml, /data-time-age/);
 });

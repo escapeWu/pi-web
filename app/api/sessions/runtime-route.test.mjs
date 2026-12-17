@@ -56,6 +56,7 @@ test("list versions expose idle session creation, rename and deletion to other w
   assert.ok(created.sessionListVersion > initial.sessionListVersion);
   assert.equal(created.sessions[0].id, sessionId);
   assert.deepEqual(created.runningSessionIds, []);
+  assert.deepEqual(created.aliveSessionIds, []);
 
   const context = { params: Promise.resolve({ id: sessionId }) };
   const url = `http://localhost/api/sessions/${sessionId}`;
@@ -64,6 +65,7 @@ test("list versions expose idle session creation, rename and deletion to other w
   const poll = await (await getRunningSessions()).json();
   assert.deepEqual(poll.runningSessionIds, []);
   assert.deepEqual(poll.awaitingInputSessionIds, [], "the sidebar's awaiting-input badge reads the same poll");
+  assert.deepEqual(poll.aliveSessionIds, []);
   assert.ok(poll.sessionListVersion > created.sessionListVersion);
   const updated = await list();
   assert.equal(updated.sessionListVersion, poll.sessionListVersion);

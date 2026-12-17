@@ -26,6 +26,7 @@ import {
   projectNameOf,
   revealScrollTop,
   revealStep,
+  sessionTimeAgeBucket,
   type RecentSection,
   type RevealMisses,
   type SidebarLayout,
@@ -662,12 +663,18 @@ const SessionRowView = memo(function SessionRowView({
     // A directory that is no workspace: the row says which folder it came from.
     meta = <span className="session-tree-project">{ungroupedFolder}</span>;
   } else {
-    meta = formatShortRelativeTime(family.latestModified, locale, nowDate);
+    const timeAge = context === "archive" ? null : sessionTimeAgeBucket(family.latestModified, now);
+    meta = (
+      <span className="session-tree-time" data-time-age={timeAge === null ? undefined : String(timeAge)}>
+        {formatShortRelativeTime(family.latestModified, locale, nowDate)}
+      </span>
+    );
   }
 
   // Archive (or restore) one click away: desktop only, never for a running
   // family, which would come straight back.
   const quickAction = layout === "desktop" && (context === "archive" || !status.running);
+  const showAliveDot = Boolean(status.alive) && context !== "archive" && !status.awaiting && !status.running && !status.unread;
 
   const mainContent = (
     <>
@@ -686,7 +693,17 @@ const SessionRowView = memo(function SessionRowView({
           {branch}
         </span>
       )}
-      <span className={`session-tree-meta${metaState}`} title={metaTitle}>{meta}</span>
+      <span className={`session-tree-meta${metaState}`} title={metaTitle}>
+        {meta}
+        {showAliveDot && (
+          <span
+            className="session-tree-alive"
+            role="img"
+            aria-label={t("sidebar.sessionAlive")}
+            title={t("sidebar.sessionAlive")}
+          />
+        )}
+      </span>
     </>
   );
 

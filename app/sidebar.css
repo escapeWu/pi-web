@@ -311,6 +311,16 @@ a.session-tree-main {
   animation: session-tree-status-pulse 1.6s ease-in-out infinite;
 }
 
+/* Live session runtime still warm in memory: static green dot beside meta. */
+.session-tree-alive {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--success);
+}
+
 @keyframes session-tree-status-pulse {
   50% {
     transform: scale(1.6);
@@ -396,6 +406,23 @@ a.session-tree-main {
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
+
+/* 60-minute freshness gradient on relative timestamps (10 min/step, green -> red). */
+.session-tree-time[data-time-age] {
+  color: var(--session-time-age-color);
+}
+.session-tree-time[data-time-age="0"] { --session-time-age-color: hsl(120 68% 34%); }
+.session-tree-time[data-time-age="1"] { --session-time-age-color: hsl(96 68% 34%); }
+.session-tree-time[data-time-age="2"] { --session-time-age-color: hsl(72 68% 34%); }
+.session-tree-time[data-time-age="3"] { --session-time-age-color: hsl(48 68% 34%); }
+.session-tree-time[data-time-age="4"] { --session-time-age-color: hsl(24 68% 34%); }
+.session-tree-time[data-time-age="5"] { --session-time-age-color: hsl(0 68% 34%); }
+html.dark .session-tree-time[data-time-age="0"] { --session-time-age-color: hsl(120 72% 62%); }
+html.dark .session-tree-time[data-time-age="1"] { --session-time-age-color: hsl(96 72% 62%); }
+html.dark .session-tree-time[data-time-age="2"] { --session-time-age-color: hsl(72 72% 62%); }
+html.dark .session-tree-time[data-time-age="3"] { --session-time-age-color: hsl(48 72% 62%); }
+html.dark .session-tree-time[data-time-age="4"] { --session-time-age-color: hsl(24 72% 62%); }
+html.dark .session-tree-time[data-time-age="5"] { --session-time-age-color: hsl(0 72% 62%); }
 
 /* Always rendered, empty-looking while its buttons are hidden: a gap of its
    own would keep the time 2px off the edge. */

@@ -1,4 +1,4 @@
-import { spawn } from "child_process";
+import { execFile, spawn } from "child_process";
 import { isIP } from "net";
 import { posix } from "path";
 
@@ -138,6 +138,33 @@ export function launchFileManager(
     child.once("spawn", () => {
       child.unref();
       resolve();
+    });
+  });
+}
+
+/** Open a checked absolute file path using the desktop's default association. */
+export function launchDefaultApplication(
+  target: string,
+  platform: string = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  // Linux and WSL go through the file manager launcher (xdg-open or Explorer).
+  if (platform === "linux") return launchFileManager(target, platform, env);
+  const spec = fileManagerCommand(platform, target);
+  if (!spec) return Promise.reject(new Error(`Unsupported platform: ${platform}`));
+  const windows = platform === "win32";
+  const command = windows ? "powershell.exe" : spec.command;
+  const args = windows ? [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "$ErrorActionPreference = 'Stop'; $info = New-Object System.Diagnostics.ProcessStartInfo; " +
+      "$info.FileName = $env:PI_WEB_OPEN_FILE_PATH; $info.UseShellExecute = $true; " +
+      "[System.Diagnostics.Process]::Start($info) | Out-Null",
+  ] : spec.args;
+  const childEnv = windows ? { ...env, PI_WEB_OPEN_FILE_PATH: target } : undefined;
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { env: childEnv, timeout: 10_000, windowsHide: true }, (error) => {
+      if (error) reject(error);
+      else resolve();
     });
   });
 }

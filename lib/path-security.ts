@@ -74,13 +74,15 @@ export function hasWindowsStreamSegment(target: string): boolean {
   return afterDrive.includes(":");
 }
 
-export function isExistingPathWithinRoots(target: string, roots: Set<string>): boolean {
-  if (hasParentDirectorySegment(target)) return false;
+/** The canonical path that passed the allow-list check (null when refused). */
+export function resolveExistingPathWithinRoots(target: string, roots: Set<string>): string | null {
+  if (hasParentDirectorySegment(target)) return null;
+  if (hasWindowsStreamSegment(target)) return null;
   let realTarget: string;
   try {
     realTarget = fs.realpathSync(target);
   } catch {
-    return false;
+    return null;
   }
   const matchesRealRoot = (root: string): boolean => {
     const realRoot = resolveRealRoot(root);
@@ -92,7 +94,11 @@ export function isExistingPathWithinRoots(target: string, roots: Set<string>): b
   const remainingRoots: string[] = [];
   for (const root of roots) {
     if (!isPathWithinRoot(target, root)) remainingRoots.push(root);
-    else if (matchesRealRoot(root)) return true;
+    else if (matchesRealRoot(root)) return realTarget;
   }
-  return remainingRoots.some(matchesRealRoot);
+  return remainingRoots.some(matchesRealRoot) ? realTarget : null;
+}
+
+export function isExistingPathWithinRoots(target: string, roots: Set<string>): boolean {
+  return resolveExistingPathWithinRoots(target, roots) !== null;
 }

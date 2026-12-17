@@ -67,6 +67,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, noteWorkspaceRev
   const [error, setError] = useState<string | null>(null);
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
   const [awaitingInputSessionIds, setAwaitingInputSessionIds] = useState<Set<string>>(() => new Set());
+  const [aliveSessionIds, setAliveSessionIds] = useState<Set<string>>(() => new Set());
   // Sessions whose subagents can still report back with a run there: not done yet (#1434).
   const [subagentsActiveSessionIds, setSubagentsActiveSessionIds] = useState<Set<string>>(() => new Set());
   // When (this page's clock) the running set was last observed (`latest`),
@@ -98,6 +99,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, noteWorkspaceRev
         sessionListVersion: number;
         runningSessionIds?: string[];
         awaitingInputSessionIds?: string[];
+        aliveSessionIds?: string[];
         completionNotificationSuppressedSessionIds?: string[];
       };
       if (loadId !== sessionLoadIdRef.current) return false;
@@ -117,6 +119,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, noteWorkspaceRev
         runningObservedAtRef.current = { latest: Date.now(), before: runningObservedAtRef.current.latest };
         setRunningSessionIds((previous) => sameIdsOr(previous, data.runningSessionIds ?? []));
         setAwaitingInputSessionIds((previous) => sameIdsOr(previous, data.awaitingInputSessionIds ?? []));
+        setAliveSessionIds((previous) => sameIdsOr(previous, data.aliveSessionIds ?? []));
       }
       onSessionsLoadedRef.current?.(data.sessions);
       setError(null);
@@ -205,6 +208,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, noteWorkspaceRev
           sessionListVersion: number;
           runningSessionIds?: string[];
           awaitingInputSessionIds?: string[];
+          aliveSessionIds?: string[];
           completionNotificationSuppressedSessionIds?: string[];
           subagentsActiveSessionIds?: string[];
           sessionUiStateRevision?: number | null;
@@ -230,6 +234,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, noteWorkspaceRev
           applied = true;
           setRunningSessionIds((previous) => sameIdsOr(previous, data.runningSessionIds ?? []));
           setAwaitingInputSessionIds((previous) => sameIdsOr(previous, data.awaitingInputSessionIds ?? []));
+          setAliveSessionIds((previous) => sameIdsOr(previous, data.aliveSessionIds ?? []));
           setSubagentsActiveSessionIds((previous) => sameIdsOr(previous, data.subagentsActiveSessionIds ?? []));
         };
         // Pins and archive changed in another window: reload them.
@@ -279,7 +284,7 @@ export function useSessionCatalog({ refreshKey, noteUiRevision, noteWorkspaceRev
 
   return {
     allSessions, setAllSessions, loading, sessionDetailsLoaded, error,
-    runningSessionIds, awaitingInputSessionIds, subagentsActiveSessionIds,
+    runningSessionIds, awaitingInputSessionIds, aliveSessionIds, subagentsActiveSessionIds,
     loadSessions,
     /** When the running sets were last observed, on this page's clock (see the sidebar's markers). */
     runningObservedAtRef,

@@ -7,6 +7,7 @@ import {
   mergeSessionLists,
 } from "@/lib/session-reader";
 import {
+  getAliveRpcSessionIds,
   getAwaitingInputRpcSessionIds,
   getCompletionNotificationSuppressedRpcSessionIds,
   getRpcSessionInfos,
@@ -37,12 +38,14 @@ export async function GET(req: Request) {
     ]);
     perf?.span("scan+projects");
     const sessions = withSubagentDisplayStatus(mergeSessionLists(persistedSessions, runtimeSessions));
+    const aliveSessionIds = getAliveRpcSessionIds();
     return perf?.attach(NextResponse.json(
       {
         sessions,
         sessionListVersion,
         runningSessionIds: getRunningRpcSessionIds(),
         awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
+        aliveSessionIds,
         completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
       },
       { headers: { "Cache-Control": "no-store" } },
@@ -52,6 +55,7 @@ export async function GET(req: Request) {
         sessionListVersion,
         runningSessionIds: getRunningRpcSessionIds(),
         awaitingInputSessionIds: getAwaitingInputRpcSessionIds(),
+        aliveSessionIds,
         completionNotificationSuppressedSessionIds: getCompletionNotificationSuppressedRpcSessionIds(),
       },
       { headers: { "Cache-Control": "no-store" } },
