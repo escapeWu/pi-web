@@ -1808,6 +1808,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return;
     const isBashCommand = !images?.length && trimmedMessage.startsWith("!");
+    const isSlashCommandPrompt = !images?.length && trimmedMessage.startsWith("/");
+    // Silent panel/status clicks (e.g. Start panel plugin cards, bottom status pills)
+    // invoke extension commands directly without disturbing an active agent/bash run.
+    if (silent && isSlashCommandPrompt && (agentRunningRef.current || bashRunningRef.current)) {
+      const sid = sessionIdRef.current ?? session?.id;
+      if (!sid) return;
+      try {
+        await ensureEventsConnected(sid);
+        await sendAgentCommand(sid, {
+          type: "prompt",
+          message: trimmedMessage,
+          streamingBehavior: "followUp",
+          extensionCommandOnly: true,
+        });
+      } catch (e) {
+        console.error("Failed to open extension command while running:", e);
+        addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    }
     // A `!` command may run beside a run, as in pi's TUI; one at a time.
     if (bashRunningRef.current || (agentRunningRef.current && !isBashCommand)) {
       if (silent) return;
@@ -1827,7 +1847,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return;
       }
     }
-    const isSlashCommandPrompt = !images?.length && trimmedMessage.startsWith("/");
 
     if (isBashCommand) {
       const isExcluded = trimmedMessage.startsWith("!!");

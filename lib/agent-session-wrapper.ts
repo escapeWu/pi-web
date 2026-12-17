@@ -1830,19 +1830,25 @@ export class AgentSessionWrapper {
           maxChars,
         ),
       );
+      const extensionCommandOnly = command.extensionCommandOnly === true;
+      const extensionCommand = this.extensionCommandForPrompt(promptMessage);
+      if (extensionCommandOnly && !extensionCommand) {
+        throw refusal(`Unknown extension command: ${promptMessage}`, 409);
+      }
       // A steer or follow-up joins the run beside a `!` command, as pi's TUI
       // queues it; only a prompt that would start a run waits for the command.
-      if (this.shellRunning && !(command.streamingBehavior && this.inner.isStreaming)) {
+      if (this.shellRunning && !(extensionCommandOnly || (command.streamingBehavior && this.inner.isStreaming))) {
         throw refusal("Cannot send a prompt while a shell command is running", 409);
       }
-      if (this.sideChat) this.nameSideChat(command.message);
+      if (this.sideChat && !extensionCommandOnly) this.nameSideChat(command.message);
       const model = this.inner.model;
-      if (this.chatOnlyExtensionModel && !(model && this.inner.modelRuntime.getModel(model.provider, model.id))) {
+      if (!extensionCommandOnly && this.chatOnlyExtensionModel && !(model && this.inner.modelRuntime.getModel(model.provider, model.id))) {
         throw chatOnlyExtensionModelError(this.chatOnlyExtensionModel.provider, this.chatOnlyExtensionModel.id);
       }
       this.ui.renewExtensionUiStop();
       const promptImages = command.images as Array<{ type: "image"; data: string; mimeType: string }> | undefined;
       const streamingBehavior = command.streamingBehavior as "steer" | "followUp" | undefined;
+      const suppressPromptDone = Boolean(streamingBehavior) || (extensionCommandOnly && this.inner.isStreaming);
       let preflightAccepted = false;
       let preflightSettled = false;
       let promptSettled = false;
@@ -1910,7 +1916,7 @@ export class AgentSessionWrapper {
       // A new prompt, not one queued into a run: what an earlier run's Stop said is over.
       // Not at acceptance: pi accepts a command that awaits a run of its own after that
       // run settled, and the run's Stop must still keep its push and chime away.
-      if (!streamingBehavior) this.lastRunAborted = false;
+      if (!suppressPromptDone) this.lastRunAborted = false;
       // A long-lived custom() the command opens hands the prompt back: the POST is
       // answered, the count released and prompt_done sent once, while pi's prompt()
       // goes on waiting for the handler, which returns when that UI closes.
@@ -1920,7 +1926,7 @@ export class AgentSessionWrapper {
         released = true;
         acceptPreflight();
         finishPrompt();
-        if (!streamingBehavior) this.emit(this.promptDoneEvent());
+        if (!suppressPromptDone) this.emit(this.promptDoneEvent());
       };
       const runPrompt = () => this.inner.prompt(promptMessage, {
         ...(promptImages?.length ? { images: promptImages } : {}),
@@ -1937,9 +1943,8 @@ export class AgentSessionWrapper {
       });
       let prompt: Promise<void>;
       try {
-        const command = this.extensionCommandForPrompt(promptMessage);
-        prompt = command
-          ? commandPromptScope.run({ wrapper: this, command, release: releasePrompt }, runPrompt)
+        prompt = extensionCommand
+          ? commandPromptScope.run({ wrapper: this, command: extensionCommand, release: releasePrompt }, runPrompt)
           : runPrompt();
       } catch (error) {
         finishPrompt();
@@ -1953,7 +1958,7 @@ export class AgentSessionWrapper {
         const continuation = this.waitForCompactionContinuation();
         if (continuation) await continuation;
         finishPrompt();
-        if (!streamingBehavior && !released) this.emit(this.promptDoneEvent());
+        if (!suppressPromptDone && !released) this.emit(this.promptDoneEvent());
       }, (error) => {
         // pi's SDK refuses prompts while a manual compaction runs. Park the
         // submission and flush it at compaction end (the TUI's
@@ -1984,7 +1989,7 @@ export class AgentSessionWrapper {
             type: "prompt_error",
             errorMessage: error instanceof Error ? error.message : String(error),
           });
-          if (!streamingBehavior && !released) this.emit(this.promptDoneEvent());
+          if (!suppressPromptDone && !released) this.emit(this.promptDoneEvent());
         }
       }).catch((error) => {
         console.error(

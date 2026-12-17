@@ -203,3 +203,36 @@ test("without a way to open Settings, /mcp is sent", async (t) => {
   assert.deepEqual(await run("/mcp"), { handled: false });
   assert.deepEqual(requests(), []);
 });
+
+test("silent panel/status slash commands dispatch extensionCommandOnly while the agent is streaming", async (t) => {
+  let runner = null;
+  const posted = [];
+  const session = await renderSession(t, {
+    props: {
+      onPromptRunnerChange: (run) => { runner = run; },
+    },
+    server: {
+      commands: {
+        prompt: (command) => {
+          posted.push(command);
+          return null;
+        },
+      },
+    },
+  });
+  await session.emit({ type: "agent_start" });
+  assert.equal(session.hook.result.agentRunning, true);
+  assert.equal(typeof runner, "function");
+
+  await runner("/agy-panel");
+  await session.step();
+
+  assert.deepEqual(posted, [{
+    type: "prompt",
+    message: "/agy-panel",
+    streamingBehavior: "followUp",
+    extensionCommandOnly: true,
+  }]);
+  assert.equal(session.hook.result.agentRunning, true);
+  assert.deepEqual(session.hook.result.messages, []);
+});
