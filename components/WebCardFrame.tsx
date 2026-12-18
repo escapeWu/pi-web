@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { OpenSessionContext } from "./open-session-context";
 import { useI18n } from "@/hooks/useI18n";
 import { useWebCardPermission } from "@/hooks/useWebCardPermission";
 import { copyText } from "@/lib/clipboard";
@@ -90,6 +91,9 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
   const permission = useWebCardPermission();
   const permissionRef = useRef(permission);
   permissionRef.current = permission;
+  const openSession = useContext(OpenSessionContext);
+  const openSessionRef = useRef(openSession);
+  openSessionRef.current = openSession;
   const appTheme = useAppTheme();
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [code, setCode] = useState<string | null>(null);
@@ -182,6 +186,12 @@ export function WebCardFrame({ title, loadModule, tool, props, requestId, fill =
         case "pi-web-card:open-url": {
           if (permissionRef.current !== "strict") {
             window.open(message.url, "_blank", "noopener,noreferrer");
+          }
+          break;
+        }
+        case "pi-web-card:open-session": {
+          if (permissionRef.current !== "strict") {
+            openSessionRef.current?.(message.sessionId);
           }
           break;
         }

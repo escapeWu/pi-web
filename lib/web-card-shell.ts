@@ -36,6 +36,8 @@ export const WEB_CARD_MAX_MESSAGE_CHARS = 512 * 1024;
 export const WEB_CARD_MAX_URL_CHARS = 4096;
 /** Maximum length of text requested by `card.copyText`. */
 export const WEB_CARD_MAX_COPY_CHARS = 65_536;
+/** Maximum length of a session id requested by `card.openSession`. */
+export const WEB_CARD_MAX_SESSION_ID_CHARS = 200;
 /** The tallest a card's frame grows before it scrolls inside. */
 export const WEB_CARD_MAX_HEIGHT = 720;
 /** How long a card has to load its module and call back before the page gives up on it. */
@@ -71,6 +73,7 @@ export type WebCardFrameMessage =
   | { type: "pi-web-card:answer"; value?: unknown; cancelled?: boolean }
   | { type: "pi-web-card:message"; message: unknown }
   | { type: "pi-web-card:open-url"; url: string }
+  | { type: "pi-web-card:open-session"; sessionId: string }
   | { type: "pi-web-card:copy"; text: string };
 
 /** A value the frame sent, as JSON within the size cap; anything else is refused. */
@@ -87,7 +90,7 @@ function frameJson(value: unknown): { ok: true; value: unknown } | { ok: false }
 
 export function parseWebCardFrameMessage(data: unknown): WebCardFrameMessage | null {
   if (!data || typeof data !== "object") return null;
-  const message = data as { type?: unknown; message?: unknown; height?: unknown; cancelled?: unknown; url?: unknown; text?: unknown };
+  const message = data as { type?: unknown; message?: unknown; height?: unknown; cancelled?: unknown; url?: unknown; sessionId?: unknown; text?: unknown };
   switch (message.type) {
     case "pi-web-card:ready":
       return { type: "pi-web-card:ready" };
@@ -115,6 +118,14 @@ export function parseWebCardFrameMessage(data: unknown): WebCardFrameMessage | n
       } catch {
         return null;
       }
+    }
+    case "pi-web-card:open-session": {
+      if (
+        typeof message.sessionId !== "string"
+        || !/^[A-Za-z0-9._:-]{1,200}$/.test(message.sessionId)
+        || message.sessionId.length > WEB_CARD_MAX_SESSION_ID_CHARS
+      ) return null;
+      return { type: "pi-web-card:open-session", sessionId: message.sessionId };
     }
     case "pi-web-card:copy": {
       if (typeof message.text !== "string" || message.text.length > WEB_CARD_MAX_COPY_CHARS) return null;
@@ -209,6 +220,11 @@ const SHELL_SCRIPT = `
       openUrl: function (url) {
         if (typeof url !== "string" || !url) return false;
         post({ type: "pi-web-card:open-url", url: url });
+        return true;
+      },
+      openSession: function (sessionId) {
+        if (typeof sessionId !== "string" || !sessionId) return false;
+        post({ type: "pi-web-card:open-session", sessionId: sessionId });
         return true;
       },
       copyText: function (text) {
