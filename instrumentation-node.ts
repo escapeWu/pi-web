@@ -32,4 +32,9 @@ export function registerNodeInstrumentation(): void {
   // it (bin/browser-opener.js), and the routes reuse Node's cached module.
   // A failure is left for the routes' own import to report.
   import("@earendil-works/pi-coding-agent").catch(() => {});
+
+  // Scheduled tasks (lib/scheduler-daemon.ts) run while the server does.
+  import("@/lib/scheduler-daemon")
+    .then(({ startScheduler }) => startScheduler())
+    .catch((error) => console.warn("[pi-web] the scheduler did not start:", error instanceof Error ? error.message : error));
 }

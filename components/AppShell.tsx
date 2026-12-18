@@ -23,6 +23,8 @@ import { isAudioPath, isVideoPath } from "@/lib/file-types";
 import { dropDeletedFileTabs, movedFilePath, openFileTab, retargetFileTabId, retargetFileTabs, saveFileViewerState, saveParkedFileViewerState, switchFileWorkspace, updateKeptFileTabIds, type ParkedFileWorkspace } from "./file-tab-state";
 import { dropFileDrafts, endFileDraft, hasUnsavedFileDraft, moveFileDrafts } from "@/lib/file-drafts";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
+import { SchedulerButton } from "./SchedulerButton";
+import { sessionDeepLink } from "@/lib/session-links";
 import type { ProjectTrustFailure } from "./ProjectTrustDialog";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { AgentMiniStrip } from "./AgentMiniStrip";
@@ -111,6 +113,7 @@ const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugP
 const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false });
 const StartPanel = dynamic(() => import("./StartPanel").then((mod) => mod.StartPanel), { ssr: false });
 const ContextPanel = dynamic(() => import("./ContextPanel").then((mod) => mod.ContextPanel), { ssr: false });
+const SchedulerPage = dynamic(() => import("./SchedulerPage").then((mod) => mod.SchedulerPage), { ssr: false });
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -192,6 +195,8 @@ export function AppShell() {
     if (soundEnabledRef.current && claimDoneChime(sessionIds, since)) playDoneSound();
   }, [playDoneSound, soundEnabledRef]);
   const [selectedSession, setSelectedSession] = useState<SessionInfo | null>(null);
+  // The schedule page (components/SchedulerPage.tsx) over the main column; opening a session closes it.
+  const [schedulerOpen, setSchedulerOpen] = useState(false);
   // Latest selection readable from async callbacks whose captured state is
   // stale (e.g. a delete that completes after the user navigated away).
   const selectedSessionRef = useRef(selectedSession);
@@ -1051,6 +1056,7 @@ export function AppShell() {
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
     // A sidebar pick still waiting for its view yields to this one.
     noteSessionNavigation();
+    setSchedulerOpen(false);
     setSearchTarget(entryId ? { sessionId: session.id, entryId, blockIndex } : null);
     invalidateWorkspaceRestore();
     const activeDraftKey = activeNewSessionDraftKeyRef.current;
@@ -1101,6 +1107,7 @@ export function AppShell() {
 
   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
     noteSessionNavigation();
+    setSchedulerOpen(false);
     invalidateWorkspaceRestore();
     const draftKey = `new:${sessionId}:${cwd}`;
     // Leaving a fresh composer for another cwd parks its draft there, as a
@@ -2014,6 +2021,13 @@ export function AppShell() {
             </button>
           );
         })}
+        <SchedulerButton
+          active={schedulerOpen}
+          onClick={() => {
+            setSchedulerOpen((open) => !open);
+            if (isMobile) setSidebarOpen(false);
+          }}
+        />
         <button
           type="button"
           onClick={() => {
@@ -2703,7 +2717,18 @@ export function AppShell() {
       )}
 
       {/* Center: chat */}
-      <div inert={rightPanelFullWidth} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+      <div inert={rightPanelFullWidth} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0, position: "relative" }}>
+        {schedulerOpen && (
+          <SchedulerPage
+            defaultCwd={selectedSession?.cwd ?? newSessionCwd ?? activeCwd}
+            isMobile={isMobile}
+            onClose={() => setSchedulerOpen(false)}
+            onOpenSession={(sessionId) => {
+              if (!openSessionInPage(sessionId)) window.location.search = sessionDeepLink(sessionId);
+              setSchedulerOpen(false);
+            }}
+          />
+        )}
         {/* Top bar with sidebar toggle */}
         <div ref={topBarRef} style={{ flexShrink: 0, background: "var(--bg-panel)" }}>
         <div style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "1px solid var(--border)", height: "calc(var(--top-bar-height) + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>

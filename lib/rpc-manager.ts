@@ -44,6 +44,7 @@ import {
   sideRequestToolNames,
 } from "./side-session";
 import { createSideChatToolPolicyExtension } from "./side-tool-policy";
+import { createSchedulerExtension } from "./scheduler-extension";
 import { createSubagentController, getLiveSubagentStatus } from "./subagent-runtime";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { resolveShellTools } from "./powershell-settings";
@@ -951,6 +952,9 @@ export async function startRpcSession(
                 () => listSubagentProfiles(sessionCwd),
                 isBuiltInSubagentsEnabled,
               ),
+              // Scheduled tasks (lib/scheduler-extension.ts). A side chat declares them too, so its
+              // request keeps the parent's cached prefix; its tool policy refuses to run them.
+              createSchedulerExtension(),
             ],
             extensionsOverride: (base) => preferUserPowerShellExtension(
               preferUserBashExtension(preferPiWebSubagentExtension(base)),
